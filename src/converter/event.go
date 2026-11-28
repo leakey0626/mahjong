@@ -1,0 +1,117 @@
+package converter
+
+import (
+	"mahjong/src/domain/value"
+	"mahjong/src/protocol/httpapi"
+)
+
+func toEventDTO(event value.Event) httpapi.EventDTO {
+	return httpapi.EventDTO{
+		TableId: event.TableId,
+		Seq:     event.Seq,
+		Kind:    int64(event.Kind),
+		At:      event.At,
+		Payload: toEventPayload(event.Payload),
+	}
+}
+
+func toEventPayload(payload value.EventPayload) any {
+	switch current := payload.(type) {
+	case *value.TableCreatedEvent:
+		return httpapi.TableCreatedPayload{HostSeat: current.HostSeat, HostUserId: current.HostUserId}
+	case *value.PlayerSeatedEvent:
+		return httpapi.PlayerSeatedPayload{SeatIndex: current.SeatIndex, UserId: current.UserId, IsBot: current.IsBot}
+	case *value.PlayerPendingLeaveEvent:
+		return httpapi.PlayerPendingLeavePayload{SeatIndex: current.SeatIndex, UserId: current.UserId}
+	case *value.PlayerLeftEvent:
+		return httpapi.PlayerLeftPayload{SeatIndex: current.SeatIndex, UserId: current.UserId, IsBot: current.IsBot}
+	case *value.TableEndedEvent:
+		return httpapi.TableEndedPayload{}
+	case *value.HostChangedEvent:
+		return httpapi.HostChangedPayload{SeatIndex: current.SeatIndex, UserId: current.UserId}
+	case *value.HandStartedEvent:
+		return httpapi.HandStartedPayload{
+			HandId:          current.HandId,
+			DealerSeat:      current.DealerSeat,
+			HandSize:        current.HandSize,
+			WallRemaining:   current.WallRemaining,
+			DingqueDeadline: current.DingqueDeadline,
+		}
+	case *value.TilesDealtEvent:
+		return httpapi.TilesDealtPayload{
+			HandId:    current.HandId,
+			SeatIndex: current.SeatIndex,
+			Tiles:     toTilesDTO(current.Tiles),
+		}
+	case *value.DingqueChosenEvent:
+		return httpapi.DingqueChosenPayload{
+			HandId:    current.HandId,
+			SeatIndex: current.SeatIndex,
+			Suit:      int64(current.Suit),
+			Forced:    current.Forced,
+		}
+	case *value.DingquePhaseEndedEvent:
+		return httpapi.DingquePhaseEndedPayload{HandId: current.HandId, WallRemaining: current.WallRemaining}
+	case *value.TileDrawnEvent:
+		return httpapi.TileDrawnPayload{
+			HandId:        current.HandId,
+			SeatIndex:     current.SeatIndex,
+			Tile:          toTileDTO(current.Tile),
+			WallRemaining: current.WallRemaining,
+		}
+	case *value.TileDiscardedEvent:
+		return httpapi.TileDiscardedPayload{
+			HandId:        current.HandId,
+			SeatIndex:     current.SeatIndex,
+			Tile:          toTileDTO(current.Tile),
+			TurnSeq:       current.TurnSeq,
+			Forced:        current.Forced,
+			WallRemaining: current.WallRemaining,
+		}
+	case *value.TurnStartedEvent:
+		return httpapi.TurnStartedPayload{
+			HandId:        current.HandId,
+			SeatIndex:     current.SeatIndex,
+			Deadline:      current.Deadline,
+			TurnSeq:       current.TurnSeq,
+			WallRemaining: current.WallRemaining,
+		}
+	case *value.HandEndedEvent:
+		return httpapi.HandEndedPayload{
+			HandId:     current.HandId,
+			Reason:     int64(current.Reason),
+			Settlement: toSettlementDTO(current.Settlement),
+		}
+	case *value.HandSettledEvent:
+		return httpapi.HandSettledPayload{HandId: current.HandId, Settlement: toSettlementDTO(current.Settlement)}
+	case *value.ClaimWindowStartedEvent:
+		return httpapi.ClaimWindowStartedPayload{
+			HandId:   current.HandId,
+			FromSeat: current.FromSeat,
+			Tile:     toTileDTO(current.Tile),
+			Deadline: current.Deadline,
+		}
+	case *value.ClaimResolvedEvent:
+		return httpapi.ClaimResolvedPayload{
+			HandId:    current.HandId,
+			SeatIndex: current.SeatIndex,
+			Kind:      int64(current.Kind),
+		}
+	case *value.MeldFormedEvent:
+		return httpapi.MeldFormedPayload{
+			HandId:    current.HandId,
+			SeatIndex: current.SeatIndex,
+			Kind:      int64(current.Kind),
+			Tiles:     toTilesDTO(current.Tiles),
+		}
+	case *value.HuDeclaredEvent:
+		return httpapi.HuDeclaredPayload{
+			HandId:    current.HandId,
+			SeatIndex: current.SeatIndex,
+			FromSeat:  current.FromSeat,
+			Tile:      toTileDTO(current.Tile),
+		}
+	default:
+		return nil
+	}
+}

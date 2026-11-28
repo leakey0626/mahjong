@@ -1,0 +1,49 @@
+package entity
+
+import (
+	"sort"
+
+	"mahjong/src/constant"
+)
+
+// Tile 是一张麻将牌，只有万/条/筒三门花色。
+type Tile struct {
+	Suit constant.Suit
+	Rank constant.Rank
+}
+
+// Valid 报告这张牌是否在合法牌面范围内。
+func (t Tile) Valid() bool {
+	return t.Suit.Valid() && t.Rank.Valid()
+}
+
+// Equal 报告两张牌牌面相同。
+func (t Tile) Equal(other Tile) bool {
+	return t.Suit == other.Suit && t.Rank == other.Rank
+}
+
+// Less 定义牌面排序：先花色，后点数。
+func (t Tile) Less(other Tile) bool {
+	if t.Suit != other.Suit {
+		return t.Suit < other.Suit
+	}
+	return t.Rank < other.Rank
+}
+
+// SortTiles 原地按花色、点数升序排列。
+func SortTiles(tiles []Tile) {
+	sort.Slice(tiles, func(i, j int) bool {
+		return tiles[i].Less(tiles[j])
+	})
+}
+
+// CountSuit 统计手牌中指定花色的张数。
+func CountSuit(tiles []Tile, suit constant.Suit) int {
+	count := 0
+	for _, tile := range tiles {
+		if tile.Suit == suit {
+			count++
+		}
+	}
+	return count
+}

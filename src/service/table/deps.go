@@ -1,0 +1,97 @@
+package table
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"mahjong/src/domain/entity"
+	"mahjong/src/domain/rule"
+	"mahjong/src/domain/value"
+	"mahjong/src/kit/status_code"
+	"mahjong/src/manager/dal/botprofile"
+	"mahjong/src/manager/dal/txn"
+	"mahjong/src/service/bot"
+)
+
+// Deps 是牌桌服务的外部依赖，生产实现由启动模块注入。
+type Deps struct {
+	Now          func() int64
+	TickInterval time.Duration
+	LoadConfig   func() (*entity.TableConfig, error)
+	NewWall      func() (*entity.Wall, value.Error)
+	NewTableId   func() string
+	NewHandId    func() string
+	NewStintId   func() string
+
+	Rules       rule.Engine
+	BotDecider  bot.Decider
+	BotProfiles *botprofile.Store
+	LoadUsers   func(ctx context.Context, userIds []int64) (map[int64]*entity.User, value.Error)
+
+	CreateStint func(ctx context.Context, param txn.StintCreateParam) value.Error
+	SettleStint func(ctx context.Context, param txn.StintSettleParam) value.Error
+	EndTable    func(ctx context.Context, param txn.TableEndParam) value.Error
+}
+
+func (d Deps) withDefaults() Deps {
+	if d.Now == nil {
+		d.Now = func() int64 { return time.Now().Unix() }
+	}
+	if d.TickInterval <= 0 {
+		d.TickInterval = 250 * time.Millisecond
+	}
+	if d.NewTableId == nil {
+		d.NewTableId = func() string { return newId("table", d.Now()) }
+	}
+	if d.NewHandId == nil {
+		d.NewHandId = func() string { return newId("hand", d.Now()) }
+	}
+	if d.NewStintId == nil {
+		d.NewStintId = func() string { return newId("stint", d.Now()) }
+	}
+	if d.NewWall == nil {
+		d.NewWall = func() (*entity.Wall, value.Error) {
+			wall := entity.NewWall()
+			if err := wall.Shuffle(); err != nil {
+				return nil, status_code.InternalError.WithError(err)
+			}
+			return wall, nil
+		}
+	}
+	if d.LoadConfig == nil {
+		d.LoadConfig = func() (*entity.TableConfig, error) {
+			return nil, errors.New("config loader is not configured")
+		}
+	}
+	if d.Rules == nil {
+		d.Rules = rule.NewStub()
+	}
+	if d.BotDecider == nil {
+		d.BotDecider = bot.NewStub()
+	}
+	if d.BotProfiles == nil {
+		d.BotProfiles = botprofile.New()
+	}
+	if d.LoadUsers == nil {
+		d.LoadUsers = func(context.Context, []int64) (map[int64]*entity.User, value.Error) {
+			return map[int64]*entity.User{}, nil
+		}
+	}
+	if d.CreateStint == nil {
+		d.CreateStint = func(context.Context, txn.StintCreateParam) value.Error {
+			return status_code.InternalError.ToError("persistence is not configured")
+		}
+	}
+	if d.SettleStint == nil {
+		d.SettleStint = func(context.Context, txn.StintSettleParam) value.Error {
+			return status_code.InternalError.ToError("persistence is not configured")
+		}
+	}
+	if d.EndTable == nil {
+		d.EndTable = func(context.Context, txn.TableEndParam) value.Error {
+			return status_code.InternalError.ToError("persistence is not configured")
+		}
+	}
+	return d
+}

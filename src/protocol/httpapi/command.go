@@ -1,0 +1,25 @@
+package httpapi
+
+// CommandRequest 是牌桌命令的协议请求；不同 kind 只读取各自字段。
+type CommandRequest struct {
+	TableId     string   `json:"table_id"`
+	Seq         int64    `json:"seq"`
+	Kind        int64    `json:"kind"`
+	SeatIndex   *int     `json:"seat_index,omitempty"`
+	HandId      string   `json:"hand_id,omitempty"`
+	DingqueSuit *int64   `json:"dingque_suit,omitempty"`
+	Tile        *TileDTO `json:"tile,omitempty"`
+	ViewSeq     int64    `json:"view_seq,omitempty"`
+	BotId       int64    `json:"bot_id,omitempty"`
+	ClaimKind   int64    `json:"claim_kind,omitempty"`
+	FromSeat    int      `json:"from_seat,omitempty"`
+}
+
+// CommandResultDTO 是命令执行结果。
+type CommandResultDTO struct {
+	Seq      int64         `json:"seq"`
+	Accepted bool          `json:"accepted"`
+	TableId  string        `json:"table_id"`
+	HandId   string        `json:"hand_id"`
+	View     *TableViewDTO `json:"view"`
+}

@@ -1,0 +1,424 @@
+package table
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"mahjong/src/constant"
+	"mahjong/src/domain/entity"
+	"mahjong/src/domain/value"
+	"mahjong/src/kit/log"
+	"mahjong/src/kit/status_code"
+	"mahjong/src/manager/dal/botprofile"
+	"mahjong/src/manager/dal/txn"
+	"mahjong/src/manager/eventbus"
+	"mahjong/src/service/hand"
+)
+
+type actorRequestKind int
+
+const (
+	actorRequestSubmit actorRequestKind = 1
+	actorRequestView   actorRequestKind = 2
+)
+
+type actorReply struct {
+	result value.CommandResult
+	view   *value.TableView
+	err    value.Error
+}
+
+type actorRequest struct {
+	kind     actorRequestKind
+	command  value.Command
+	viewerId int64
+	sinceSeq int64
+	reply    chan actorReply
+}
+
+// Actor 串行处理一张牌桌的命令、视图与内部事件，独占牌桌运行时状态。
+type Actor struct {
+	deps      Deps
+	table     *entity.Table
+	bus       eventbus.Bus
+	callbacks Callbacks
+	projector *Projector
+	start     *hand.StartService
+	actions   *hand.ActionService
+	settle    *hand.SettleService
+
+	sequences map[int64]int64
+	results   map[int64]map[int64]commandRecord
+	stateSeq  int64
+
+	commands  chan actorRequest
+	internals chan internalEvent
+	done      chan struct{}
+	stopOnce  sync.Once
+
+	closed             bool
+	autoStartAt        int64
+	lastDisconnectScan int64
+	botPending         map[string]struct{}
+	pendingSince       map[int]int64
+	releaseRetryAt     int64
+}
+
+// NewActor 构造单张牌桌的 actor；调用 Bootstrap 后才可通过 Run 开始处理请求。
+func NewActor(deps Deps, table *entity.Table, bus eventbus.Bus, callbacks Callbacks) *Actor {
+	deps = deps.withDefaults()
+	settle := hand.NewSettleService(deps.Rules)
+	return &Actor{
+		deps:               deps,
+		table:              table,
+		bus:                bus,
+		callbacks:          callbacks,
+		projector:          NewProjector(deps.LoadUsers, deps.BotProfiles),
+		start:              hand.NewStartService(deps.NewWall),
+		actions:            hand.NewActionService(deps.Rules, settle),
+		settle:             settle,
+		sequences:          make(map[int64]int64),
+		results:            make(map[int64]map[int64]commandRecord),
+		commands:           make(chan actorRequest, 32),
+		internals:          make(chan internalEvent, 32),
+		done:               make(chan struct{}),
+		botPending:         make(map[string]struct{}),
+		pendingSince:       make(map[int]int64),
+		lastDisconnectScan: deps.Now(),
+	}
+}
+
+// Bootstrap 在 actor 启动前创建 host 与机器人座位，发布初始事件并返回起始视图。
+func (a *Actor) Bootstrap(ctx context.Context, hostUserId int64, botCount int) (*value.TableView, value.Error) {
+	if hostUserId <= 0 || hostUserId >= constant.BotUserIDBase {
+		return nil, status_code.PermissionDenied.ToError("invalid host user")
+	}
+	if botCount < 0 || botCount > constant.MaxSystemBots {
+		return nil, status_code.ParamInvalid.ToError("invalid bot count")
+	}
+	if botCount > 0 && !a.table.Config.EnableBots {
+		return nil, status_code.ActionNotAllowed.ToError("bots are disabled")
+	}
+
+	now := a.deps.Now()
+	stintId := a.deps.NewStintId()
+	stint := &entity.Stint{
+		Id:        stintId,
+		TableId:   a.table.Id,
+		UserId:    hostUserId,
+		SeatIndex: 0,
+		StartTime: now,
+		Base:      entity.Base{CreateTime: now, ModifyTime: now},
+	}
+	if err := a.deps.CreateStint(ctx, txn.StintCreateParam{Stint: stint}); err != nil {
+		return nil, err
+	}
+	a.table.Seats[0] = &entity.Seat{
+		UserId:       hostUserId,
+		Status:       constant.SeatStatusActive,
+		StintId:      stintId,
+		LastActiveAt: now,
+	}
+	a.Emit(constant.EventKindTableCreated, &value.TableCreatedEvent{
+		HostSeat:   0,
+		HostUserId: hostUserId,
+	})
+	a.Emit(constant.EventKindPlayerSeated, &value.PlayerSeatedEvent{
+		SeatIndex: 0,
+		UserId:    hostUserId,
+	})
+
+	for botId := int64(1); botId <= int64(botCount); botId++ {
+		profile := a.deps.BotProfiles.ByBotId(botId)
+		if profile == nil {
+			a.Abort(ctx)
+			return nil, status_code.InternalError.ToError("bot profile missing")
+		}
+		seat := int(botId)
+		botUserId := botprofile.BotUserId(botId)
+		a.table.Seats[seat] = &entity.Seat{
+			UserId:       botUserId,
+			IsBot:        true,
+			Status:       constant.SeatStatusActive,
+			LastActiveAt: now,
+		}
+		a.Emit(constant.EventKindPlayerSeated, &value.PlayerSeatedEvent{
+			SeatIndex: seat,
+			UserId:    botUserId,
+			IsBot:     true,
+		})
+	}
+	a.refreshAutoStart(now)
+	return a.project(ctx, hostUserId, 0, now), nil
+}
+
+// Abort 在 actor 从未启动或已经停止时中性关闭仍打开的 stint，不发布事件。
+func (a *Actor) Abort(ctx context.Context) {
+	if a.closed {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := a.closeOpenStints(closeCtx, a.deps.Now()); err != nil {
+		log.CtxErrorFmt(ctx, "abort table %s stints: %v", a.table.Id, err)
+	}
+	a.closed = true
+}
+
+// Submit 将命令投递给 actor 并等待结果。
+func (a *Actor) Submit(ctx context.Context, command value.Command) (value.CommandResult, value.Error) {
+	reply := make(chan actorReply, 1)
+	request := actorRequest{kind: actorRequestSubmit, command: command, reply: reply}
+	select {
+	case a.commands <- request:
+	case <-ctx.Done():
+		return value.CommandResult{}, status_code.RequestCanceled.ToError("command canceled")
+	case <-a.done:
+		return value.CommandResult{}, status_code.TableNotFound.ToError("table closed")
+	}
+	select {
+	case result := <-reply:
+		return result.result, result.err
+	case <-ctx.Done():
+		return value.CommandResult{}, status_code.RequestCanceled.ToError("command canceled")
+	case <-a.done:
+		select {
+		case result := <-reply:
+			return result.result, result.err
+		default:
+			return value.CommandResult{}, status_code.TableNotFound.ToError("table closed")
+		}
+	}
+}
+
+// View 返回指定观察者的增量视图。
+func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64) (*value.TableView, value.Error) {
+	if viewerId <= 0 || viewerId >= constant.BotUserIDBase {
+		return nil, status_code.PermissionDenied.ToError("invalid viewer")
+	}
+	reply := make(chan actorReply, 1)
+	request := actorRequest{kind: actorRequestView, viewerId: viewerId, sinceSeq: sinceSeq, reply: reply}
+	select {
+	case a.commands <- request:
+	case <-ctx.Done():
+		return nil, status_code.RequestCanceled.ToError("view canceled")
+	case <-a.done:
+		return nil, status_code.TableNotFound.ToError("table closed")
+	}
+	select {
+	case result := <-reply:
+		return result.view, result.err
+	case <-ctx.Done():
+		return nil, status_code.RequestCanceled.ToError("view canceled")
+	case <-a.done:
+		select {
+		case result := <-reply:
+			return result.view, result.err
+		default:
+			return nil, status_code.TableNotFound.ToError("table closed")
+		}
+	}
+}
+
+// Run 在给定上下文中串行处理请求与定时检查，收到取消或收桌后退出。
+func (a *Actor) Run(ctx context.Context) {
+	stop := func() { a.stopOnce.Do(func() { close(a.done) }) }
+	defer stop()
+	ticker := time.NewTicker(a.deps.TickInterval)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case request := <-a.commands:
+			if ctx.Err() != nil {
+				return
+			}
+			a.handleRequest(ctx, request)
+			if a.closed {
+				return
+			}
+		case event := <-a.internals:
+			if ctx.Err() != nil {
+				return
+			}
+			a.handleInternal(ctx, event)
+			if a.closed {
+				return
+			}
+		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
+			a.handleTick(ctx)
+			if a.closed {
+				return
+			}
+		}
+	}
+}
+
+// Meta 返回牌桌摘要，仅用于管理器在 actor 内同步。
+func (a *Actor) Meta() Meta {
+	meta := Meta{
+		TableId:    a.table.Id,
+		Status:     a.table.Status,
+		SeatCount:  a.table.OccupiedCount(),
+		HumanCount: a.table.HumanCount(),
+		HostSeat:   a.table.HostSeat,
+		HostUserId: a.table.HostUserId,
+		CreatedAt:  a.table.CreatedAt,
+	}
+	for seat := 0; seat < constant.SeatCount; seat++ {
+		current := a.table.Seats[seat]
+		if current.Occupied() && current.IsBot {
+			meta.BotCount++
+		}
+	}
+	if current := a.table.Hand; current != nil {
+		meta.Phase = current.Phase
+		meta.WallRemaining = current.Wall.Remaining()
+	}
+	return meta
+}
+
+// Emit 将手牌服务产生的事件发布到本桌总线。
+func (a *Actor) Emit(kind constant.EventKind, payload value.EventPayload) {
+	event := a.bus.Publish(kind, payload, a.deps.Now())
+	a.stateSeq = event.Seq
+}
+
+func (a *Actor) handleRequest(ctx context.Context, request actorRequest) {
+	if request.kind == actorRequestView {
+		if a.closed {
+			request.reply <- actorReply{err: status_code.TableNotFound.ToError("table closed")}
+			return
+		}
+		now := a.deps.Now()
+		if seat := a.table.SeatOf(request.viewerId); seat >= 0 {
+			a.table.Seats[seat].LastActiveAt = now
+		}
+		request.reply <- actorReply{view: a.project(ctx, request.viewerId, request.sinceSeq, now)}
+		return
+	}
+	result, err := a.handleCommand(ctx, request.command)
+	request.reply <- actorReply{result: result, err: err}
+}
+
+func (a *Actor) handleCommand(ctx context.Context, command value.Command) (value.CommandResult, value.Error) {
+	empty := value.CommandResult{}
+	if command.UserId <= 0 || command.UserId >= constant.BotUserIDBase {
+		return empty, status_code.PermissionDenied.ToError("invalid command user")
+	}
+	if a.closed {
+		return empty, status_code.TableNotFound.ToError("table closed")
+	}
+	if command.Seq <= 0 {
+		return empty, status_code.ParamInvalid.ToError("command seq must be positive")
+	}
+	now := a.deps.Now()
+	if seat := a.table.SeatOf(command.UserId); seat >= 0 {
+		a.table.Seats[seat].LastActiveAt = now
+	}
+	if watermark, ok := a.sequences[command.UserId]; ok {
+		if command.Seq == watermark {
+			if record, found := a.results[command.UserId][command.Seq]; found {
+				return record.result, record.err
+			}
+			return empty, status_code.StaleSequence.ToError("command result expired")
+		}
+		if command.Seq < watermark {
+			return empty, status_code.StaleSequence.ToError("stale command sequence")
+		}
+	}
+
+	beforeSeq := a.bus.Seq()
+	if a.results[command.UserId] == nil {
+		a.results[command.UserId] = make(map[int64]commandRecord)
+	}
+	a.sequences[command.UserId] = command.Seq
+
+	err := a.dispatch(ctx, command, now)
+	a.afterMutation(ctx, now)
+
+	result := value.CommandResult{
+		Seq:      command.Seq,
+		Accepted: err == nil,
+		TableId:  a.table.Id,
+	}
+	if current := a.table.Hand; current != nil {
+		result.HandId = current.Id
+	}
+	result.View = a.project(ctx, command.UserId, beforeSeq, now)
+	if watermark, ok := a.sequences[command.UserId]; ok && watermark == command.Seq {
+		if a.results[command.UserId] == nil {
+			a.results[command.UserId] = make(map[int64]commandRecord)
+		}
+		a.results[command.UserId][command.Seq] = commandRecord{result: result, err: err}
+	}
+	return result, err
+}
+
+func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) value.Error {
+	if command.Payload == nil {
+		return status_code.ParamInvalid.ToError("missing command payload")
+	}
+	switch payload := command.Payload.(type) {
+	case *value.JoinSeatCommand:
+		return a.handleJoinSeat(ctx, command.UserId, payload, now)
+	case *value.LeaveSeatCommand:
+		return a.handleLeaveSeat(ctx, command.UserId, now)
+	case *value.StartHandCommand:
+		return a.handleStartHand(command.UserId, now)
+	case *value.DingqueCommand:
+		return a.handleDingque(command.UserId, payload, now)
+	case *value.DiscardCommand:
+		return a.handleDiscard(command.UserId, payload, now)
+	case *value.EndTableCommand:
+		return a.handleEndTable(ctx, command.UserId, now)
+	case *value.AddBotCommand:
+		return a.handleAddBot(command.UserId, payload, now)
+	case *value.RemoveBotCommand:
+		return a.handleRemoveBot(command.UserId, payload, now)
+	case *value.ClaimCommand, *value.PassCommand:
+		return status_code.ActionNotAllowed.ToError("claim is not supported yet")
+	default:
+		return status_code.ParamInvalid.ToError("unknown command kind")
+	}
+}
+
+func (a *Actor) project(ctx context.Context, viewerId int64, sinceSeq int64, now int64) *value.TableView {
+	var settlement *value.Settlement
+	if current := a.table.Hand; current != nil && current.Phase == constant.HandPhaseEnded {
+		settlement = a.settle.LastSettlement(current.Id)
+	}
+	nextCommandSeq := a.sequences[viewerId] + 1
+	return a.projector.Project(
+		ctx,
+		a.table,
+		viewerId,
+		nextCommandSeq,
+		a.bus.Seq(),
+		now,
+		a.closed,
+		settlement,
+		a.bus.Since(sinceSeq),
+	)
+}
+
+func (a *Actor) syncMeta() {
+	if a.callbacks.OnMeta != nil {
+		a.callbacks.OnMeta(a.table.Id, a.Meta())
+	}
+}
+
+func (a *Actor) handPhase() constant.HandPhase {
+	if current := a.table.Hand; current != nil {
+		return current.Phase
+	}
+	return constant.HandPhase(0)
+}

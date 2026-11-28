@@ -1,0 +1,94 @@
+package constant
+
+// TableStatus 是牌桌的生命周期状态。
+type TableStatus int64
+
+const (
+	TableStatusWaiting TableStatus = 1
+	TableStatusRunning TableStatus = 2
+)
+
+// SeatStatus 是座位状态。
+type SeatStatus int64
+
+const (
+	SeatStatusEmpty  SeatStatus = 0
+	SeatStatusActive SeatStatus = 1
+)
+
+// HandPhase 是一手牌所处的阶段。
+type HandPhase int64
+
+const (
+	HandPhaseDingque  HandPhase = 1
+	HandPhasePlaying  HandPhase = 2
+	HandPhaseClaiming HandPhase = 3
+	HandPhaseEnded    HandPhase = 4
+)
+
+// HandEndReason 是一手牌结束的原因。
+type HandEndReason int64
+
+const (
+	HandEndReasonWallEmpty   HandEndReason = 1
+	HandEndReasonTableClosed HandEndReason = 2
+)
+
+// CommandKind 是客户端命令类型。
+type CommandKind int64
+
+const (
+	CommandKindJoinSeat  CommandKind = 1
+	CommandKindLeaveSeat CommandKind = 2
+	CommandKindStartHand CommandKind = 3
+	CommandKindDingque   CommandKind = 4
+	CommandKindDiscard   CommandKind = 5
+	CommandKindEndTable  CommandKind = 6
+	CommandKindAddBot    CommandKind = 7
+	CommandKindRemoveBot CommandKind = 8
+	CommandKindClaim     CommandKind = 9
+	CommandKindPass      CommandKind = 10
+)
+
+// EventKind 是牌桌事件类型。
+type EventKind int64
+
+const (
+	EventKindTableCreated       EventKind = 1
+	EventKindPlayerSeated       EventKind = 2
+	EventKindPlayerPendingLeave EventKind = 3
+	EventKindPlayerLeft         EventKind = 4
+	EventKindTableEnded         EventKind = 5
+	EventKindHostChanged        EventKind = 6
+	EventKindHandStarted        EventKind = 20
+	EventKindTilesDealt         EventKind = 21
+	EventKindDingqueChosen      EventKind = 22
+	EventKindDingquePhaseEnded  EventKind = 23
+	EventKindTileDrawn          EventKind = 24
+	EventKindTileDiscarded      EventKind = 25
+	EventKindTurnStarted        EventKind = 26
+	EventKindHandEnded          EventKind = 27
+	EventKindHandSettled        EventKind = 28
+	EventKindClaimWindowStarted EventKind = 29
+	EventKindClaimResolved      EventKind = 30
+	EventKindMeldFormed         EventKind = 31
+	EventKindHuDeclared         EventKind = 32
+)
+
+// ClaimKind 是碰/杠/胡等鸣牌类型；本期只有协议预留。
+type ClaimKind int64
+
+const (
+	ClaimKindPong ClaimKind = 1
+	ClaimKindKong ClaimKind = 2
+	ClaimKindHu   ClaimKind = 3
+	ClaimKindPass ClaimKind = 4
+)
+
+// ActionKind 是手牌动作记录类型。
+type ActionKind int64
+
+const (
+	ActionKindDingque ActionKind = 1
+	ActionKindDiscard ActionKind = 2
+)

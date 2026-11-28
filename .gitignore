@@ -1,0 +1,5 @@
+/bin/
+/data/config.json
+/data/mysql-local/
+*.out
+.DS_Store
