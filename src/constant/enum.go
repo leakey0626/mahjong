@@ -32,6 +32,7 @@ type HandEndReason int64
 const (
 	HandEndReasonWallEmpty   HandEndReason = 1
 	HandEndReasonTableClosed HandEndReason = 2
+	HandEndReasonAllWon      HandEndReason = 3
 )
 
 // CommandKind 是客户端命令类型。
@@ -75,14 +76,39 @@ const (
 	EventKindHuDeclared         EventKind = 32
 )
 
-// ClaimKind 是碰/杠/胡等鸣牌类型；本期只有协议预留。
+// ClaimKind 是碰/杠/胡等鸣牌类型；ConcealedKong 与 AddedKong 只出现在自己回合。
 type ClaimKind int64
 
 const (
-	ClaimKindPong ClaimKind = 1
-	ClaimKindKong ClaimKind = 2
-	ClaimKindHu   ClaimKind = 3
-	ClaimKindPass ClaimKind = 4
+	ClaimKindPong          ClaimKind = 1
+	ClaimKindKong          ClaimKind = 2
+	ClaimKindHu            ClaimKind = 3
+	ClaimKindPass          ClaimKind = 4
+	ClaimKindConcealedKong ClaimKind = 5
+	ClaimKindAddedKong     ClaimKind = 6
+)
+
+// MeldKind 是副露类型。
+type MeldKind int64
+
+const (
+	MeldKindPong          MeldKind = 1
+	MeldKindKongExposed   MeldKind = 2
+	MeldKindKongConcealed MeldKind = 3
+	MeldKindKongAdded     MeldKind = 4
+)
+
+// ScoreKind 是一笔分数转账的类型。
+type ScoreKind int64
+
+const (
+	ScoreKindKongExposed   ScoreKind = 1
+	ScoreKindKongAdded     ScoreKind = 2
+	ScoreKindKongConcealed ScoreKind = 3
+	ScoreKindHu            ScoreKind = 4
+	ScoreKindZimo          ScoreKind = 5
+	ScoreKindCheckDajiao   ScoreKind = 6
+	ScoreKindCheckHuazhu   ScoreKind = 7
 )
 
 // ActionKind 是手牌动作记录类型。

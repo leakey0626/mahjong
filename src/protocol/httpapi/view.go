@@ -39,52 +39,94 @@ type DiscardViewDTO struct {
 	Forced    bool    `json:"forced"`
 }
 
+// MeldDTO 是一副公开副露。
+type MeldDTO struct {
+	Kind     int64     `json:"kind"`
+	Tiles    []TileDTO `json:"tiles"`
+	FromSeat int       `json:"from_seat"`
+}
+
 // HandPlayerViewDTO 是其他玩家在一手牌中的公开信息。
 type HandPlayerViewDTO struct {
-	SeatIndex   int    `json:"seat_index"`
-	UserId      int64  `json:"user_id"`
-	Nickname    string `json:"nickname"`
-	Avatar      string `json:"avatar"`
-	IsBot       bool   `json:"is_bot"`
-	TileCount   int    `json:"tile_count"`
-	DingqueSuit int64  `json:"dingque_suit"`
-	HasDingque  bool   `json:"has_dingque"`
-	IsDealer    bool   `json:"is_dealer"`
-	IsActing    bool   `json:"is_acting"`
+	SeatIndex     int       `json:"seat_index"`
+	UserId        int64     `json:"user_id"`
+	Nickname      string    `json:"nickname"`
+	Avatar        string    `json:"avatar"`
+	IsBot         bool      `json:"is_bot"`
+	TileCount     int       `json:"tile_count"`
+	DingqueSuit   int64     `json:"dingque_suit"`
+	HasDingque    bool      `json:"has_dingque"`
+	IsDealer      bool      `json:"is_dealer"`
+	IsActing      bool      `json:"is_acting"`
+	IsWon         bool      `json:"is_won"`
+	Melds         []MeldDTO `json:"melds"`
+	RevealedTiles []TileDTO `json:"revealed_tiles"`
 }
 
 // HandViewDTO 是一手牌的视图。
 type HandViewDTO struct {
-	HandId          string              `json:"hand_id"`
-	Phase           int64               `json:"phase"`
-	DealerSeat      int                 `json:"dealer_seat"`
-	ActingSeat      int                 `json:"acting_seat"`
-	Deadline        int64               `json:"deadline"`
-	DingqueDeadline int64               `json:"dingque_deadline"`
-	WallRemaining   int                 `json:"wall_remaining"`
-	Discards        [4][]TileDTO        `json:"discards"`
-	LastDiscard     *DiscardViewDTO     `json:"last_discard"`
-	MyTiles         []TileDTO           `json:"my_tiles"`
-	MyDrawnTile     *TileDTO            `json:"my_drawn_tile"`
-	Players         []HandPlayerViewDTO `json:"players"`
-	Settlement      *SettlementDTO      `json:"settlement"`
-	ClaimWindow     *ClaimWindowDTO     `json:"claim_window"`
+	HandId          string               `json:"hand_id"`
+	Phase           int64                `json:"phase"`
+	DealerSeat      int                  `json:"dealer_seat"`
+	ActingSeat      int                  `json:"acting_seat"`
+	Deadline        int64                `json:"deadline"`
+	DingqueDeadline int64                `json:"dingque_deadline"`
+	WallRemaining   int                  `json:"wall_remaining"`
+	Discards        [4][]TileDTO         `json:"discards"`
+	LastDiscard     *DiscardViewDTO      `json:"last_discard"`
+	MyTiles         []TileDTO            `json:"my_tiles"`
+	MyDrawnTile     *TileDTO             `json:"my_drawn_tile"`
+	Players         []HandPlayerViewDTO  `json:"players"`
+	Settlement      *SettlementDTO       `json:"settlement"`
+	ClaimWindow     *ClaimWindowDTO      `json:"claim_window"`
+	Wins            []WinDTO             `json:"wins"`
+	TurnOptions     []ClaimOptionDTO     `json:"turn_options"`
+	Scoreboard      []ScoreboardEntryDTO `json:"scoreboard"`
 }
 
-// ClaimWindowDTO 是碰/杠/胡窗口的协议预留。
+// WinDTO 是一次胡牌的公开记录。
+type WinDTO struct {
+	Seat       int          `json:"seat"`
+	FromSeat   int          `json:"from_seat"`
+	Tile       TileDTO      `json:"tile"`
+	SelfDraw   bool         `json:"self_draw"`
+	RobKong    bool         `json:"rob_kong"`
+	AfterKong  bool         `json:"after_kong"`
+	LastTile   bool         `json:"last_tile"`
+	Fans       []FanItemDTO `json:"fans"`
+	FanTotal   int64        `json:"fan_total"`
+	Multiplier int64        `json:"multiplier"`
+	Payers     []int        `json:"payers"`
+}
+
+// ScoreboardEntryDTO 是一名玩家在本手中的实时分数。
+type ScoreboardEntryDTO struct {
+	SeatIndex int   `json:"seat_index"`
+	Delta     int64 `json:"delta"`
+}
+
+// ClaimWindowDTO 是碰/杠/胡窗口；Options 只对观察者本人且尚未响应时填充。
 type ClaimWindowDTO struct {
-	HandId   string           `json:"hand_id"`
-	FromSeat int              `json:"from_seat"`
-	Tile     TileDTO          `json:"tile"`
-	Options  []ClaimOptionDTO `json:"options"`
-	Deadline int64            `json:"deadline"`
+	HandId     string           `json:"hand_id"`
+	WindowId   string           `json:"window_id"`
+	FromSeat   int              `json:"from_seat"`
+	Tile       TileDTO          `json:"tile"`
+	TurnSeq    int64            `json:"turn_seq"`
+	RobKong    bool             `json:"rob_kong"`
+	Deadline   int64            `json:"deadline"`
+	Options    []ClaimOptionDTO `json:"options"`
+	Responded  bool             `json:"responded"`
+	MyResponse int64            `json:"my_response"`
 }
 
 // ClaimOptionDTO 是一个可执行鸣牌选项。
 type ClaimOptionDTO struct {
-	Kind     int64   `json:"kind"`
-	Tile     TileDTO `json:"tile"`
-	FromSeat int     `json:"from_seat"`
+	Kind       int64        `json:"kind"`
+	Tile       TileDTO      `json:"tile"`
+	FromSeat   int          `json:"from_seat"`
+	Fans       []FanItemDTO `json:"fans"`
+	FanTotal   int64        `json:"fan_total"`
+	Multiplier int64        `json:"multiplier"`
 }
 
 // SettlementDTO 是一手牌的结算。
@@ -96,17 +138,31 @@ type SettlementDTO struct {
 
 // SettlementEntryDTO 是一名玩家的结算明细。
 type SettlementEntryDTO struct {
-	SeatIndex  int          `json:"seat_index"`
-	UserId     int64        `json:"user_id"`
-	IsBot      bool         `json:"is_bot"`
-	DeltaCoins int64        `json:"delta_coins"`
-	Fans       []FanItemDTO `json:"fans"`
+	SeatIndex      int            `json:"seat_index"`
+	UserId         int64          `json:"user_id"`
+	IsBot          bool           `json:"is_bot"`
+	DeltaCoins     int64          `json:"delta_coins"`
+	Won            bool           `json:"won"`
+	FanTotal       int64          `json:"fan_total"`
+	Multiplier     int64          `json:"multiplier"`
+	Fans           []FanItemDTO   `json:"fans"`
+	Items          []ScoreItemDTO `json:"items"`
+	HuaZhu         bool           `json:"hua_zhu"`
+	Tings          []TileDTO      `json:"tings"`
+	TingFanTotal   int64          `json:"ting_fan_total"`
+	TingMultiplier int64          `json:"ting_multiplier"`
 }
 
-// FanItemDTO 是一种番型。
+// ScoreItemDTO 是一笔有符号收支。
+type ScoreItemDTO struct {
+	Kind   int64 `json:"kind"`
+	Amount int64 `json:"amount"`
+}
+
+// FanItemDTO 是一种番型的名称与番数。
 type FanItemDTO struct {
-	Name       string `json:"name"`
-	Multiplier int64  `json:"multiplier"`
+	Name string `json:"name"`
+	Fan  int64  `json:"fan"`
 }
 
 // TableConfigDTO 是建桌时快照的配置。

@@ -44,27 +44,48 @@ type DiscardView struct {
 	Forced    bool
 }
 
-// HandPlayerView 是其他玩家在一手牌中的公开信息，永远不含具体手牌。
-type HandPlayerView struct {
-	SeatIndex   int
-	UserId      int64
-	Nickname    string
-	Avatar      string
-	IsBot       bool
-	TileCount   int
-	DingqueSuit constant.Suit
-	HasDingque  bool
-	IsDealer    bool
-	IsActing    bool
+// MeldView 是一副公开副露。
+type MeldView struct {
+	Kind     constant.MeldKind
+	Tiles    []entity.Tile
+	FromSeat int
 }
 
-// ClaimWindowView 是碰/杠/胡窗口，本期预留。
+// HandPlayerView 是其他玩家在一手牌中的公开信息，永远不含具体手牌。
+type HandPlayerView struct {
+	SeatIndex     int
+	UserId        int64
+	Nickname      string
+	Avatar        string
+	IsBot         bool
+	TileCount     int
+	DingqueSuit   constant.Suit
+	HasDingque    bool
+	IsDealer      bool
+	IsActing      bool
+	IsWon         bool
+	Melds         []MeldView
+	RevealedTiles []entity.Tile
+}
+
+// ClaimWindowView 是碰/杠/胡窗口；Options 只对观察者本人且尚未响应时填充。
 type ClaimWindowView struct {
-	HandId   string
-	FromSeat int
-	Tile     Tile
-	Options  []ClaimOption
-	Deadline int64
+	HandId     string
+	WindowId   string
+	FromSeat   int
+	Tile       Tile
+	TurnSeq    int64
+	RobKong    bool
+	Deadline   int64
+	Options    []ClaimOption
+	Responded  bool
+	MyResponse constant.ClaimKind
+}
+
+// ScoreboardEntry 是一名玩家在本手中的实时分数。
+type ScoreboardEntry struct {
+	SeatIndex int
+	Delta     int64
 }
 
 // HandView 是一手牌的视图；MyTiles 与 MyDrawnTile 只对本人填充。
@@ -83,4 +104,7 @@ type HandView struct {
 	Players         []HandPlayerView
 	Settlement      *Settlement
 	ClaimWindow     *ClaimWindowView
+	Wins            []Win
+	TurnOptions     []ClaimOption
+	Scoreboard      []ScoreboardEntry
 }

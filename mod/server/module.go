@@ -87,7 +87,7 @@ func (m *Module) Init() error {
 
 	manager := table.NewManager(table.Deps{
 		LoadConfig:  settings.Load,
-		Rules:       rule.NewStub(),
+		Rules:       rule.NewSichuan(),
 		BotDecider:  bot.NewStub(),
 		BotProfiles: bundle.Profiles,
 		LoadUsers:   bundle.Core.Users().MGetByIds,

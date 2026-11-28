@@ -155,11 +155,14 @@ type HandSettledEvent struct {
 
 func (HandSettledEvent) eventKind() constant.EventKind { return constant.EventKindHandSettled }
 
-// ClaimWindowStartedEvent 是碰/杠/胡窗口的协议预留。
+// ClaimWindowStartedEvent 是碰/杠/胡窗口开始事件。
 type ClaimWindowStartedEvent struct {
 	HandId   string
+	WindowId string
 	FromSeat int
 	Tile     Tile
+	TurnSeq  int64
+	RobKong  bool
 	Deadline int64
 }
 
@@ -167,31 +170,43 @@ func (ClaimWindowStartedEvent) eventKind() constant.EventKind {
 	return constant.EventKindClaimWindowStarted
 }
 
-// ClaimResolvedEvent 是鸣牌结果的协议预留。
+// ClaimResolvedEvent 是鸣牌结果事件；全体过牌时 SeatIndex 为 -1 且 AllPass 为真。
 type ClaimResolvedEvent struct {
 	HandId    string
+	WindowId  string
+	FromSeat  int
+	Tile      Tile
 	SeatIndex int
 	Kind      constant.ClaimKind
+	AllPass   bool
 }
 
 func (ClaimResolvedEvent) eventKind() constant.EventKind { return constant.EventKindClaimResolved }
 
-// MeldFormedEvent 是副露形成的协议预留。
+// MeldFormedEvent 是副露形成事件。
 type MeldFormedEvent struct {
 	HandId    string
 	SeatIndex int
-	Kind      constant.ClaimKind
+	Kind      constant.MeldKind
 	Tiles     []Tile
+	FromSeat  int
 }
 
 func (MeldFormedEvent) eventKind() constant.EventKind { return constant.EventKindMeldFormed }
 
-// HuDeclaredEvent 是胡牌的协议预留。
+// HuDeclaredEvent 是胡牌事件。
 type HuDeclaredEvent struct {
-	HandId    string
-	SeatIndex int
-	FromSeat  int
-	Tile      Tile
+	HandId     string
+	SeatIndex  int
+	FromSeat   int
+	Tile       Tile
+	SelfDraw   bool
+	RobKong    bool
+	AfterKong  bool
+	LastTile   bool
+	Fans       []FanItem
+	FanTotal   int64
+	Multiplier int64
 }
 
 func (HuDeclaredEvent) eventKind() constant.EventKind { return constant.EventKindHuDeclared }

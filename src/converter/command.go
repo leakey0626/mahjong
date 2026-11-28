@@ -48,15 +48,37 @@ func ToCommandPayload(request httpapi.CommandRequest) (value.CommandPayload, val
 		}
 		return &value.RemoveBotCommand{SeatIndex: *request.SeatIndex}, nil
 	case constant.CommandKindClaim:
+		if request.Tile == nil {
+			return nil, status_code.ParamInvalid.ToError("tile is required")
+		}
+		tile := toEntityTile(request.Tile)
+		if !tile.Valid() {
+			return nil, status_code.ParamInvalid.ToError("invalid tile")
+		}
+		claimKind := constant.ClaimKind(request.ClaimKind)
+		switch claimKind {
+		case constant.ClaimKindPong, constant.ClaimKindKong, constant.ClaimKindHu,
+			constant.ClaimKindConcealedKong, constant.ClaimKindAddedKong:
+		default:
+			return nil, status_code.ParamInvalid.ToError("invalid claim_kind")
+		}
+		if request.FromSeat < -1 || request.FromSeat >= constant.SeatCount {
+			return nil, status_code.ParamInvalid.ToError("invalid from_seat")
+		}
 		return &value.ClaimCommand{
 			HandId:    request.HandId,
-			ClaimKind: constant.ClaimKind(request.ClaimKind),
-			Tile:      toEntityTile(request.Tile),
+			ClaimKind: claimKind,
+			Tile:      tile,
 			FromSeat:  request.FromSeat,
 			ViewSeq:   request.ViewSeq,
+			WindowId:  request.WindowId,
 		}, nil
 	case constant.CommandKindPass:
-		return &value.PassCommand{HandId: request.HandId}, nil
+		return &value.PassCommand{
+			HandId:   request.HandId,
+			ViewSeq:  request.ViewSeq,
+			WindowId: request.WindowId,
+		}, nil
 	default:
 		return nil, status_code.ParamInvalid.ToError("unknown command kind")
 	}

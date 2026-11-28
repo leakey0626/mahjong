@@ -89,8 +89,11 @@ func (a *ActionService) Discard(table *entity.Table, seat int, tile entity.Tile,
 	if !ok {
 		return status_code.ActionNotAllowed.ToError("tile not in hand")
 	}
+	afterKong := current.AfterKongSeat == seat
 	player.Tiles = remaining
 	player.LastDrawn = nil
+	current.TurnOptions = nil
+	current.AfterKongSeat = -1
 
 	discard := entity.Discard{
 		Seat:    seat,
@@ -118,11 +121,7 @@ func (a *ActionService) Discard(table *entity.Table, seat int, tile entity.Tile,
 		WallRemaining: current.Wall.Remaining(),
 	})
 
-	if current.Wall.Empty() {
-		_, settleErr := a.settle.Settle(table, constant.HandEndReasonWallEmpty, now, emit)
-		return settleErr
-	}
-	return a.advanceTurn(table, current, seat, now, emit)
+	return a.openDiscardWindow(table, current, seat, tile, afterKong, now, emit)
 }
 
 // AutoDiscard 为指定座位机械选择一张牌打出。
@@ -165,16 +164,23 @@ func (a *ActionService) DingqueTimeout(table *entity.Table, now int64, emit Emit
 	return nil
 }
 
-// ActionTimeout 在行动截止后为当前行动座位自动出牌。
+// ActionTimeout 在行动或鸣牌截止后自动处理当前阶段。
 func (a *ActionService) ActionTimeout(table *entity.Table, now int64, emit Emitter) Error {
-	if table == nil || table.Hand == nil || table.Hand.Phase != constant.HandPhasePlaying {
+	if table == nil || table.Hand == nil {
 		return nil
 	}
 	current := table.Hand
-	if now < current.Deadline {
+	switch current.Phase {
+	case constant.HandPhaseClaiming:
+		return a.ClaimTimeout(table, now, emit)
+	case constant.HandPhasePlaying:
+		if now < current.Deadline {
+			return nil
+		}
+		return a.AutoDiscard(table, current.ActingSeat, now, emit)
+	default:
 		return nil
 	}
-	return a.AutoDiscard(table, current.ActingSeat, now, emit)
 }
 
 func (a *ActionService) requirePhasePlayer(table *entity.Table, seat int, phase constant.HandPhase) (*entity.Hand, *entity.HandPlayer, Error) {
@@ -218,13 +224,13 @@ func (a *ActionService) finishDingque(table *entity.Table, current *entity.Hand,
 		Tile:          tile,
 		WallRemaining: current.Wall.Remaining(),
 	})
-	return a.beginTurn(table, current, current.DealerSeat, now, emit)
+	return a.beginTurn(table, current, current.DealerSeat, false, now, emit)
 }
 
 func (a *ActionService) advanceTurn(table *entity.Table, current *entity.Hand, fromSeat int, now int64, emit Emitter) Error {
-	next := table.NextOccupiedSeat(fromSeat)
+	next := current.NextActiveSeat(fromSeat)
 	if next < 0 {
-		return status_code.InternalError.ToError("no next occupied seat")
+		return status_code.InternalError.ToError("no next active seat")
 	}
 	tile, ok := current.Wall.Draw()
 	if !ok {
@@ -244,16 +250,24 @@ func (a *ActionService) advanceTurn(table *entity.Table, current *entity.Hand, f
 		Tile:          tile,
 		WallRemaining: current.Wall.Remaining(),
 	})
-	return a.beginTurn(table, current, next, now, emit)
+	return a.beginTurn(table, current, next, false, now, emit)
 }
 
-func (a *ActionService) beginTurn(table *entity.Table, current *entity.Hand, seat int, now int64, emit Emitter) Error {
+func (a *ActionService) beginTurn(table *entity.Table, current *entity.Hand, seat int, afterKong bool, now int64, emit Emitter) Error {
 	if table.Config == nil {
 		return status_code.InternalError.ToError("table config missing")
 	}
+	current.Phase = constant.HandPhasePlaying
+	current.ClaimWindow = nil
 	current.TurnSeq++
 	current.ActingSeat = seat
+	if afterKong {
+		current.AfterKongSeat = seat
+	} else {
+		current.AfterKongSeat = -1
+	}
 	current.Deadline = deadlineAfter(now, table.Config.ActionTimeoutSeconds)
+	current.TurnOptions = optionValues(a.rules.TurnOptions(table, current, seat))
 	emit.Emit(constant.EventKindTurnStarted, &value.TurnStartedEvent{
 		HandId:        current.Id,
 		SeatIndex:     seat,
@@ -262,4 +276,43 @@ func (a *ActionService) beginTurn(table *entity.Table, current *entity.Hand, sea
 		WallRemaining: current.Wall.Remaining(),
 	})
 	return nil
+}
+
+func (a *ActionService) drawReplacement(table *entity.Table, current *entity.Hand, seat int, now int64, emit Emitter) Error {
+	tile, ok := current.Wall.Draw()
+	if !ok {
+		return status_code.InternalError.ToError("wall exhausted before kong replacement draw")
+	}
+	player := current.PlayerAt(seat)
+	if player == nil {
+		return status_code.InternalError.ToError("single seat missing")
+	}
+	player.Tiles = append(player.Tiles, tile)
+	entity.SortTiles(player.Tiles)
+	drawn := tile
+	player.LastDrawn = &drawn
+	emit.Emit(constant.EventKindTileDrawn, &value.TileDrawnEvent{
+		HandId:        current.Id,
+		SeatIndex:     seat,
+		Tile:          tile,
+		WallRemaining: current.Wall.Remaining(),
+	})
+	return a.beginTurn(table, current, seat, true, now, emit)
+}
+
+func optionValues(options []*value.ClaimOption) []entity.ClaimOption {
+	if len(options) == 0 {
+		return nil
+	}
+	values := make([]entity.ClaimOption, 0, len(options))
+	for _, option := range options {
+		if option == nil {
+			continue
+		}
+		values = append(values, *option)
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	return values
 }

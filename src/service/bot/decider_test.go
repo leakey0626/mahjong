@@ -3,6 +3,7 @@ package bot_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"mahjong/src/service/bot"
@@ -13,7 +14,7 @@ func TestStubAlwaysReturnsNotImplemented(t *testing.T) {
 	if !errors.Is(err, bot.ErrNotImplemented) {
 		t.Fatalf("stub error = %v, want ErrNotImplemented", err)
 	}
-	if decision != (bot.Decision{}) {
+	if !reflect.DeepEqual(decision, bot.Decision{}) {
 		t.Fatalf("stub decision = %+v, want zero", decision)
 	}
 }

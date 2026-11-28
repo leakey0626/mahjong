@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
@@ -259,6 +260,79 @@ func TestCommandEndpoint(t *testing.T) {
 			t.Fatalf("status=%d code=%d, want 200/10001", rec.Code, env.Code)
 		}
 	})
+}
+
+func TestCommandEndpointClaimAndPass(t *testing.T) {
+	t.Run("claim", func(t *testing.T) {
+		var captured value.Command
+		tables := &fakeTables{submit: func(ctx context.Context, command value.Command) (value.CommandResult, value.Error) {
+			captured = command
+			return value.CommandResult{Seq: command.Seq, Accepted: true, TableId: "t1", HandId: "h1"}, nil
+		}}
+		handler, store := newTestHandler(Deps{Tables: tables})
+		token := newToken(t, store, 7)
+		body := `{"table_id":"t1","seq":4,"kind":9,"hand_id":"h1","claim_kind":3,"tile":{"suit":2,"rank":5},"from_seat":2,"view_seq":11,"window_id":"h1-1-1"}`
+		req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
+		if rec.Code != http.StatusOK || env.Code != 0 {
+			t.Fatalf("status=%d code=%d, want 200/0", rec.Code, env.Code)
+		}
+		claim, ok := captured.Payload.(*value.ClaimCommand)
+		if !ok {
+			t.Fatalf("payload type = %T, want *value.ClaimCommand", captured.Payload)
+		}
+		if claim.HandId != "h1" || claim.ClaimKind != constant.ClaimKindHu || claim.Tile.Suit != constant.SuitTiao ||
+			claim.Tile.Rank != 5 || claim.FromSeat != 2 || claim.ViewSeq != 11 || claim.WindowId != "h1-1-1" {
+			t.Fatalf("claim = %+v", claim)
+		}
+	})
+
+	t.Run("pass", func(t *testing.T) {
+		var captured value.Command
+		tables := &fakeTables{submit: func(ctx context.Context, command value.Command) (value.CommandResult, value.Error) {
+			captured = command
+			return value.CommandResult{Seq: command.Seq, Accepted: true, TableId: "t1", HandId: "h1"}, nil
+		}}
+		handler, store := newTestHandler(Deps{Tables: tables})
+		token := newToken(t, store, 7)
+		body := `{"table_id":"t1","seq":5,"kind":10,"hand_id":"h1","view_seq":12,"window_id":"h1-1-2"}`
+		req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
+		if rec.Code != http.StatusOK || env.Code != 0 {
+			t.Fatalf("status=%d code=%d, want 200/0", rec.Code, env.Code)
+		}
+		pass, ok := captured.Payload.(*value.PassCommand)
+		if !ok {
+			t.Fatalf("payload type = %T, want *value.PassCommand", captured.Payload)
+		}
+		if pass.HandId != "h1" || pass.ViewSeq != 12 || pass.WindowId != "h1-1-2" {
+			t.Fatalf("pass = %+v", pass)
+		}
+	})
+
+	invalid := []struct {
+		name string
+		body string
+	}{
+		{name: "missing tile", body: `{"table_id":"t1","seq":1,"kind":9,"hand_id":"h1","claim_kind":1,"window_id":"w1"}`},
+		{name: "invalid tile", body: `{"table_id":"t1","seq":1,"kind":9,"hand_id":"h1","claim_kind":1,"tile":{"suit":4,"rank":5},"window_id":"w1"}`},
+		{name: "pass via claim", body: `{"table_id":"t1","seq":1,"kind":9,"hand_id":"h1","claim_kind":4,"tile":{"suit":1,"rank":5},"window_id":"w1"}`},
+		{name: "invalid from seat", body: `{"table_id":"t1","seq":1,"kind":9,"hand_id":"h1","claim_kind":1,"tile":{"suit":1,"rank":5},"from_seat":7,"window_id":"w1"}`},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, store := newTestHandler(Deps{Tables: &fakeTables{}})
+			token := newToken(t, store, 7)
+			req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(tc.body))
+			req.Header.Set("X-Token", token)
+			rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
+			if rec.Code != http.StatusOK || env.Code != int64(status_code.ParamInvalid) {
+				t.Fatalf("status=%d code=%d, want 200/%d", rec.Code, env.Code, status_code.ParamInvalid)
+			}
+		})
+	}
 }
 
 func TestCreateTableEndpoint(t *testing.T) {

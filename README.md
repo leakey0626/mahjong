@@ -1,8 +1,8 @@
 # 四川麻将 Web 后端
 
-单进程多桌的四川麻将后端。本期打通机械玩法：108 张牌墙、洗牌发牌、定缺、摸打轮转、超时兜底、荒庄结束、自动开下一手，以及注册登录、开桌入座、stint（在座记录）记账和 3 只系统机器人。
+单进程多桌的四川麻将后端。本期实现四川麻将血战到底完整规则：108 张牌墙、定缺、摸打轮转、碰/杠/胡、一炮多响、抢杠、刮风下雨、门前清/断幺九/根、番型与每手结算、荒庄查大叫/查花猪，以及注册登录、开桌入座、stint（在座记录）记账和 3 只系统机器人。
 
-碰/杠/胡判定、番型与输赢结算、机器人决策引擎按接口预留，下期实现；当前规则校验放行、荒庄为空结算，protocol 已预留相关命令、事件与 DTO。
+玩家入场都是 0 分，本手分数可正可负；结算只计算并展示，不落库。机器人决策仍是 stub：只机械定缺/出牌，鸣牌窗口一律过牌，自己回合不主动自摸/杠；策略与结算持久化留待下期。
 
 ## 架构
 
@@ -10,9 +10,34 @@
 - **Actor**（`src/service/table/actor.go`）：每桌一个串行 goroutine，独占该桌运行时状态；命令、视图、内部定时事件都通过 channel 进入，无锁并发。
 - **事件总线 + Projector**：每桌独立事件日志（seq 单调、容量 4096）；`TilesDealt`、`TileDrawn` 为私有事件，投影器按 viewer 过滤，其他玩家只能看到手牌张数。
 - **命令幂等**：每个用户每桌独立命令序号。相同 seq 重放上次结果，更小的 seq 返回 `StaleSequence`；失败的命令同样消费 seq；离座后序号重置，重新入座从 1 开始。
-- **手牌流程**（`src/service/hand/`）：`Waiting → Dingque → Playing → Ended`；出牌后再判断牌墙是否为空，保证最后一张摸到的牌可以打出；守恒 `墙 + 手牌 + 弃牌 == 108`。
+- **手牌流程**（`src/service/hand/`）：`Waiting → Dingque → Playing → Claiming → Ended`；出牌后先开碰/杠/胡窗口，窗口解决后再摸牌或荒庄，保证最后一张摸到的牌可以打出；守恒 `墙 + 手牌 + 副露 + 弃牌 + 胡牌张 == 108`。
 - **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；host 离开自动转移；最后一名真人离开自动收桌。
-- **规则/机器人留空**：`src/domain/rule` 的 `Engine` 目前全部放行/空结算；`src/service/bot` 的 `Decider` 永远返回未实现，Actor 收到失败决策后走机械兜底（定缺选最少花色、出牌优先缺门/刚摸的牌）。
+- **规则引擎**：`src/domain/rule` 的 `Sichuan` 无状态实现完整血战规则，生产由 `mod/server` 注入；`Stub` 保留作为测试默认。
+- **机器人**：`src/service/bot` 的 `Decider` 仍是 stub；Actor 收到失败决策后走机械兜底（定缺选最少花色、出牌优先缺门/刚摸的牌），鸣牌窗口自动过牌。
+
+## 四川规则与计分
+
+- 4 人血战到底，108 张（万/条/筒，无字牌）；定缺后必须先打完缺门牌，不能吃。
+- 胡牌后退出后续摸打与赔付；3 人胡或牌墙摸完结束本手。一炮多响时同一张弃牌所有可胡者都胡，点炮者分别支付；抢杠胡同样可多家。已胡玩家不再支付杠分与胡分。
+- 鸣牌优先级：胡 > 杠 > 碰。杠需要补牌，牌墙为空时不能杠；暗杠不可抢，补杠可被抢杠胡。
+- 刮风下雨即时入账：直杠由放杠者付 2×底分，补杠每个未胡玩家付 1×，暗杠每个未胡玩家付 2×。
+- 荒庄只结算未胡玩家：花猪赔每个非花猪未胡玩家 16×底分且不再参与查大叫；非花猪未听牌者赔每个听牌者其最大可能番；不退税。第 3 家胡牌立即结束，不做查叫；收桌只汇总已发生的杠/胡账本。
+- 底分 1，不封顶；最终结算零和，玩家本手分数可正可负。结算只展示，不写 `player_resources` / `stints`。
+
+牌型取最大，再加番：
+
+| 牌型 | 番 |
+|---|---|
+| 平胡 | 1 |
+| 对对胡 | 2 |
+| 七对 / 清一色 | 3 |
+| 清对（清一色+对对胡） | 4 |
+| 龙七对 / 清七对 | 5 |
+| 清龙七对 | 6 |
+
+加番各 +1、可叠加：门清（无明副露，暗杠不影响）、断幺九、自摸、杠上花、杠上炮、抢杠胡、金钩钓（4 个明副露单钓将，与门清互斥；暗杠不算明副露）、海底捞月（仅自摸最后一张）、每个“根”（四张同牌，含杠；龙七对/清龙七对吸收首根，后续根才 +1）。
+
+倍数 = `2^(总番-1)`，1 番=1 倍、2 番=2 倍，不封顶。本期定死的边界：七对不能带暗杠；绝张也算听（候选牌已持有 4 张则跳过）；海底只认自摸；结束原因优先级 3 胡 > 牌墙空 > 收桌。
 
 ## 目录
 
@@ -32,7 +57,7 @@ src/
   service/auth             进程内会话
   service/login            注册/登录/登出/账本
   service/table            多桌 Manager、每桌 Actor、投影器
-  service/hand             机械麻将流程
+  service/hand             手牌流程、鸣牌窗口与结算接线
   service/bot              机器人决策接口与 stub
 ```
 
@@ -87,17 +112,19 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | GET | `/view?tableId=&sinceSeq=` | 当前/指定牌桌视图与增量事件 |
 | GET | `/ledger` | 本人金币与 stint 记录 |
 
-命令通用字段：`table_id`、`seq`、`kind`，按 kind 追加字段。`kind`：1 入座（`seat_index` 可选）、2 离座、3 开手（host）、4 定缺（`hand_id`,`dingque_suit`）、5 出牌（`hand_id`,`tile{suit,rank}`,`view_seq`）、6 收桌（host）、7 添加机器人（`bot_id`）、8 移除机器人（`seat_index`）、9 碰/杠/胡预留（返回 `ActionNotAllowed`）、10 过牌预留。
+命令通用字段：`table_id`、`seq`、`kind`，按 kind 追加字段。`kind`：1 入座（`seat_index` 可选）、2 离座、3 开手（host）、4 定缺（`hand_id`,`dingque_suit`）、5 出牌（`hand_id`,`tile{suit,rank}`,`view_seq`）、6 收桌（host）、7 添加机器人（`bot_id`）、8 移除机器人（`seat_index`）、9 鸣牌（`hand_id`,`claim_kind`,`tile`,`window_id`,`view_seq`；`from_seat` 可选）、10 过牌（`hand_id`,`window_id`,`view_seq`）。
 
-`view_seq` 仅在出牌时校验：客户端必须基于最近一次收到的 `view.seq` 发命令。视图返回 `next_command_seq`，客户端应使用该值作为下一条命令的 `seq`。
+`suit`：1 万、2 条、3 筒；`rank`：1–9。`claim_kind`：1 碰、2 直杠、3 胡、5 暗杠、6 补杠。自己回合的自摸/暗杠/补杠也走 kind 9，`window_id` 留空。`view_seq` 在出牌、鸣牌、过牌时校验；鸣牌/过牌还要求 `window_id` 与当前窗口一致。视图返回 `next_command_seq`，客户端应使用该值作为下一条命令的 `seq`。
 
-事件 kind：1 `TableCreated`、2 `PlayerSeated`、3 `PlayerPendingLeave`、4 `PlayerLeft`、5 `TableEnded`、6 `HostChanged`；20 `HandStarted`、21 `TilesDealt`（私有）、22 `DingqueChosen`、23 `DingquePhaseEnded`、24 `TileDrawn`（私有）、25 `TileDiscarded`、26 `TurnStarted`、27 `HandEnded`、28 `HandSettled`；29–32 为碰杠胡预留。私有事件对其他人不可见，事件 seq 允许出现空洞。
+事件 kind：1 `TableCreated`、2 `PlayerSeated`、3 `PlayerPendingLeave`、4 `PlayerLeft`、5 `TableEnded`、6 `HostChanged`；20 `HandStarted`、21 `TilesDealt`（私有）、22 `DingqueChosen`、23 `DingquePhaseEnded`、24 `TileDrawn`（私有）、25 `TileDiscarded`、26 `TurnStarted`、27 `HandEnded`、28 `HandSettled`、29 `ClaimWindowStarted`（`window_id,turn_seq,rob_kong`）、30 `ClaimResolved`（`window_id,from_seat,tile,seat_index,kind,all_pass`）、31 `MeldFormed`（`from_seat`）、32 `HuDeclared`（`self_draw,rob_kong,after_kong,last_tile,fans,fan_total,multiplier`）。私有事件对其他人不可见，事件 seq 允许出现空洞。
+
+视图按观察者过滤：`turn_options` 只对行动者可见，`claim_window.options` 只对本人且尚未响应时可见；`wins`、`melds`、`is_won`、`scoreboard` 公开；`revealed_tiles` 仅在已胡或本手结束时填充。`scoreboard` 是实时分数（`Hand.ScoreLedger` 汇总），`settlement` 是最终结算（含查叫明细 `hua_zhu`/`tings`/`ting_fan_total`/`ting_multiplier` 与 `items` 收支明细）。
 
 ## 持久化
 
 - `users`、`player_resources`、`stints`、`system_bots` 四张表，全部 InnoDB/utf8mb4；时间与 ID 为 `BIGINT UNSIGNED`，无 JSON/TINYINT 列。
 - 房间、座位、手牌、事件只存在于内存；服务重启后牌桌消失。
-- 本期 stint 的 `entry` 与 `exit_resources` 均为 0（金币增减随下期结算实现）。
+- 手牌结算只计算并展示，不落库；stint 的 `entry` 与 `exit_resources` 仍为 0（金币落库随下期实现）。
 - 启动时把所有 `end_time=0` 的 stint 以 `exit_resources=entry` 中性关闭，崩溃窗口不会造成资源变动。
 - `GET_LOCK('mahjong-server:<db>')` 保证同一数据库只跑一个进程；**不支持多实例部署**。
 - 会话 token 只存进程内（24h TTL），重启后需重新登录。

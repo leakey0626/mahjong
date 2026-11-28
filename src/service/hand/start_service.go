@@ -73,6 +73,7 @@ func (s *StartService) Start(table *entity.Table, handId string, now int64, emit
 		Wall:            wall,
 		DealerSeat:      dealer,
 		ActingSeat:      -1,
+		AfterKongSeat:   -1,
 		DingqueDeadline: dingqueDeadline,
 		Players:         players,
 		StartTime:       now,

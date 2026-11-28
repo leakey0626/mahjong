@@ -87,15 +87,22 @@ func toEventPayload(payload value.EventPayload) any {
 	case *value.ClaimWindowStartedEvent:
 		return httpapi.ClaimWindowStartedPayload{
 			HandId:   current.HandId,
+			WindowId: current.WindowId,
 			FromSeat: current.FromSeat,
 			Tile:     toTileDTO(current.Tile),
+			TurnSeq:  current.TurnSeq,
+			RobKong:  current.RobKong,
 			Deadline: current.Deadline,
 		}
 	case *value.ClaimResolvedEvent:
 		return httpapi.ClaimResolvedPayload{
 			HandId:    current.HandId,
+			WindowId:  current.WindowId,
+			FromSeat:  current.FromSeat,
+			Tile:      toTileDTO(current.Tile),
 			SeatIndex: current.SeatIndex,
 			Kind:      int64(current.Kind),
+			AllPass:   current.AllPass,
 		}
 	case *value.MeldFormedEvent:
 		return httpapi.MeldFormedPayload{
@@ -103,13 +110,21 @@ func toEventPayload(payload value.EventPayload) any {
 			SeatIndex: current.SeatIndex,
 			Kind:      int64(current.Kind),
 			Tiles:     toTilesDTO(current.Tiles),
+			FromSeat:  current.FromSeat,
 		}
 	case *value.HuDeclaredEvent:
 		return httpapi.HuDeclaredPayload{
-			HandId:    current.HandId,
-			SeatIndex: current.SeatIndex,
-			FromSeat:  current.FromSeat,
-			Tile:      toTileDTO(current.Tile),
+			HandId:     current.HandId,
+			SeatIndex:  current.SeatIndex,
+			FromSeat:   current.FromSeat,
+			Tile:       toTileDTO(current.Tile),
+			SelfDraw:   current.SelfDraw,
+			RobKong:    current.RobKong,
+			AfterKong:  current.AfterKong,
+			LastTile:   current.LastTile,
+			Fans:       toFanItemsDTO(current.Fans),
+			FanTotal:   current.FanTotal,
+			Multiplier: current.Multiplier,
 		}
 	default:
 		return nil

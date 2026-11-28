@@ -28,6 +28,7 @@ const (
 	StaleView        Code = 20013
 	StaleBotVersion  Code = 20014
 	TableNotFound    Code = 20015
+	StaleClaimWindow Code = 20016
 
 	InternalError Code = 99999
 )
@@ -55,6 +56,7 @@ var messages = map[Code]string{
 	StaleView:        "stale view",
 	StaleBotVersion:  "stale bot version",
 	TableNotFound:    "table not found",
+	StaleClaimWindow: "stale claim window",
 
 	InternalError: "internal error",
 }

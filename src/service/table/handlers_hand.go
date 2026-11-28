@@ -51,6 +51,72 @@ func (a *Actor) handleDingque(userId int64, payload *value.DingqueCommand, now i
 	return a.actions.Dingque(a.table, seatIndex, payload.Suit, false, now, a)
 }
 
+func (a *Actor) handleClaim(userId int64, payload *value.ClaimCommand, now int64) Error {
+	seatIndex, _, err := a.seatedSeat(userId)
+	if err != nil {
+		return err
+	}
+	if payload == nil {
+		return status_code.ParamInvalid.ToError("missing claim payload")
+	}
+	current := a.table.Hand
+	if current == nil {
+		return status_code.ActionNotAllowed.ToError("no active hand")
+	}
+	if current.Id != payload.HandId {
+		return status_code.HandMismatch.ToError("hand id mismatch")
+	}
+	if payload.ViewSeq < a.stateSeq || payload.ViewSeq > a.bus.Seq() {
+		return status_code.StaleView.ToError("stale view sequence")
+	}
+	switch current.Phase {
+	case constant.HandPhaseClaiming:
+		if current.ClaimWindow == nil {
+			return status_code.ActionNotAllowed.ToError("no claim window")
+		}
+		if payload.WindowId != current.ClaimWindow.Id {
+			return status_code.StaleClaimWindow.ToError("claim window changed")
+		}
+	case constant.HandPhasePlaying:
+		if current.ActingSeat != seatIndex {
+			return status_code.NotActingPlayer.ToError("seat is not acting")
+		}
+		if now >= current.Deadline {
+			return status_code.ActionNotAllowed.ToError("action deadline passed")
+		}
+	default:
+		return status_code.ActionNotAllowed.ToError("claim not allowed in current phase")
+	}
+	return a.actions.Claim(a.table, seatIndex, payload.WindowId, payload.ClaimKind, payload.Tile, now, a)
+}
+
+func (a *Actor) handlePass(userId int64, payload *value.PassCommand, now int64) Error {
+	seatIndex, _, err := a.seatedSeat(userId)
+	if err != nil {
+		return err
+	}
+	if payload == nil {
+		return status_code.ParamInvalid.ToError("missing pass payload")
+	}
+	current := a.table.Hand
+	if current == nil {
+		return status_code.ActionNotAllowed.ToError("no active hand")
+	}
+	if current.Id != payload.HandId {
+		return status_code.HandMismatch.ToError("hand id mismatch")
+	}
+	if payload.ViewSeq < a.stateSeq || payload.ViewSeq > a.bus.Seq() {
+		return status_code.StaleView.ToError("stale view sequence")
+	}
+	if current.Phase != constant.HandPhaseClaiming || current.ClaimWindow == nil {
+		return status_code.ActionNotAllowed.ToError("no claim window")
+	}
+	if payload.WindowId != current.ClaimWindow.Id {
+		return status_code.StaleClaimWindow.ToError("claim window changed")
+	}
+	return a.actions.Pass(a.table, seatIndex, payload.WindowId, now, a)
+}
+
 func (a *Actor) handleDiscard(userId int64, payload *value.DiscardCommand, now int64) Error {
 	seatIndex, _, err := a.seatedSeat(userId)
 	if err != nil {

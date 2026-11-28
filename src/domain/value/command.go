@@ -60,20 +60,23 @@ type RemoveBotCommand struct {
 
 func (RemoveBotCommand) commandKind() constant.CommandKind { return constant.CommandKindRemoveBot }
 
-// ClaimCommand 是碰/杠/胡协议的预留命令。
+// ClaimCommand 是碰/杠/胡或自己回合的暗杠/补杠/自摸命令。
 type ClaimCommand struct {
 	HandId    string
 	ClaimKind constant.ClaimKind
 	Tile      Tile
 	FromSeat  int
 	ViewSeq   int64
+	WindowId  string
 }
 
 func (ClaimCommand) commandKind() constant.CommandKind { return constant.CommandKindClaim }
 
-// PassCommand 是过牌协议的预留命令。
+// PassCommand 是在鸣牌窗口中过牌的命令。
 type PassCommand struct {
-	HandId string
+	HandId   string
+	ViewSeq  int64
+	WindowId string
 }
 
 func (PassCommand) commandKind() constant.CommandKind { return constant.CommandKindPass }

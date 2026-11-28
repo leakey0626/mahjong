@@ -75,7 +75,11 @@ func newFixture(t *testing.T, seed int64) *fixture {
 
 func newFixtureWithWall(t *testing.T, newWall func() (*entity.Wall, svchand.Error)) *fixture {
 	t.Helper()
-	rules := rule.NewStub()
+	return newFixtureWithRules(t, rule.NewStub(), newWall)
+}
+
+func newFixtureWithRules(t *testing.T, rules rule.Engine, newWall func() (*entity.Wall, svchand.Error)) *fixture {
+	t.Helper()
 	settle := svchand.NewSettleService(rules)
 	return &fixture{
 		table:   newTestTable(t),
@@ -212,9 +216,11 @@ func assertConservation(t *testing.T, table *entity.Table) {
 	if current == nil {
 		t.Fatal("conservation check without hand")
 	}
-	total := current.Wall.Remaining() + current.TileCount() + current.DiscardCount()
+	total := current.Wall.Remaining() + current.TileCount() + current.DiscardCount() +
+		current.MeldTileCount() + len(current.WinTiles)
 	if total != constant.WallSize {
-		t.Fatalf("tile conservation broken: wall=%d hands=%d discards=%d total=%d",
-			current.Wall.Remaining(), current.TileCount(), current.DiscardCount(), total)
+		t.Fatalf("tile conservation broken: wall=%d hands=%d discards=%d melds=%d wins=%d total=%d",
+			current.Wall.Remaining(), current.TileCount(), current.DiscardCount(),
+			current.MeldTileCount(), len(current.WinTiles), total)
 	}
 }

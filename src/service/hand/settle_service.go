@@ -35,6 +35,9 @@ func (s *SettleService) Settle(table *entity.Table, reason constant.HandEndReaso
 	current.Deadline = 0
 	current.DingqueDeadline = 0
 	current.ActingSeat = -1
+	current.ClaimWindow = nil
+	current.TurnOptions = nil
+	current.AfterKongSeat = -1
 	table.Status = constant.TableStatusWaiting
 
 	settlement := s.rules.Settle(table, current, reason, now)

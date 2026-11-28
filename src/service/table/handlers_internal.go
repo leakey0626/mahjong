@@ -84,6 +84,12 @@ func (a *Actor) applyTimeouts(ctx context.Context, now int64) {
 				log.CtxErrorFmt(ctx, "auto action timeout table %s: %v", a.table.Id, err)
 			}
 		}
+	case constant.HandPhaseClaiming:
+		if now >= current.Deadline {
+			if err := a.actions.ClaimTimeout(a.table, now, a); err != nil {
+				log.CtxErrorFmt(ctx, "auto claim timeout table %s: %v", a.table.Id, err)
+			}
+		}
 	}
 }
 
@@ -156,6 +162,14 @@ func (a *Actor) afterMutation(ctx context.Context, now int64) {
 	}
 	if a.closed {
 		return
+	}
+	if current := a.table.Hand; current != nil && current.Phase == constant.HandPhaseClaiming {
+		if err := a.actions.AutoPassInactive(a.table, now, a); err != nil {
+			log.CtxErrorFmt(ctx, "auto pass inactive table %s: %v", a.table.Id, err)
+		}
+		if a.closed {
+			return
+		}
 	}
 	a.refreshAutoStart(now)
 	a.maybeScheduleBots(ctx)

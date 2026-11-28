@@ -114,33 +114,48 @@ type HandSettledPayload struct {
 	Settlement *SettlementDTO `json:"settlement"`
 }
 
-// ClaimWindowStartedPayload 是鸣牌窗口的协议预留。
+// ClaimWindowStartedPayload 是鸣牌窗口开始事件。
 type ClaimWindowStartedPayload struct {
 	HandId   string  `json:"hand_id"`
+	WindowId string  `json:"window_id"`
 	FromSeat int     `json:"from_seat"`
 	Tile     TileDTO `json:"tile"`
+	TurnSeq  int64   `json:"turn_seq"`
+	RobKong  bool    `json:"rob_kong"`
 	Deadline int64   `json:"deadline"`
 }
 
-// ClaimResolvedPayload 是鸣牌结果的协议预留。
+// ClaimResolvedPayload 是鸣牌结果事件；全体过牌时 seat_index 为 -1 且 all_pass 为真。
 type ClaimResolvedPayload struct {
-	HandId    string `json:"hand_id"`
-	SeatIndex int    `json:"seat_index"`
-	Kind      int64  `json:"kind"`
+	HandId    string  `json:"hand_id"`
+	WindowId  string  `json:"window_id"`
+	FromSeat  int     `json:"from_seat"`
+	Tile      TileDTO `json:"tile"`
+	SeatIndex int     `json:"seat_index"`
+	Kind      int64   `json:"kind"`
+	AllPass   bool    `json:"all_pass"`
 }
 
-// MeldFormedPayload 是副露形成的协议预留。
+// MeldFormedPayload 是副露形成事件。
 type MeldFormedPayload struct {
 	HandId    string    `json:"hand_id"`
 	SeatIndex int       `json:"seat_index"`
 	Kind      int64     `json:"kind"`
 	Tiles     []TileDTO `json:"tiles"`
+	FromSeat  int       `json:"from_seat"`
 }
 
-// HuDeclaredPayload 是胡牌的协议预留。
+// HuDeclaredPayload 是胡牌事件。
 type HuDeclaredPayload struct {
-	HandId    string  `json:"hand_id"`
-	SeatIndex int     `json:"seat_index"`
-	FromSeat  int     `json:"from_seat"`
-	Tile      TileDTO `json:"tile"`
+	HandId     string       `json:"hand_id"`
+	SeatIndex  int          `json:"seat_index"`
+	FromSeat   int          `json:"from_seat"`
+	Tile       TileDTO      `json:"tile"`
+	SelfDraw   bool         `json:"self_draw"`
+	RobKong    bool         `json:"rob_kong"`
+	AfterKong  bool         `json:"after_kong"`
+	LastTile   bool         `json:"last_tile"`
+	Fans       []FanItemDTO `json:"fans"`
+	FanTotal   int64        `json:"fan_total"`
+	Multiplier int64        `json:"multiplier"`
 }

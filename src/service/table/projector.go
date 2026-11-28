@@ -121,7 +121,13 @@ func (p *Projector) projectHand(
 				view.MyDrawnTile = &drawn
 			}
 		}
+		if viewerSeat == current.ActingSeat {
+			view.TurnOptions = append([]value.ClaimOption(nil), current.TurnOptions...)
+		}
 	}
+	view.Wins = copyWins(current.Wins)
+	view.Scoreboard = projectScoreboard(current, settlement)
+	view.ClaimWindow = projectClaimWindow(current, viewerSeat)
 
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		player := current.Players[seat]
@@ -133,18 +139,104 @@ func (p *Projector) projectHand(
 		if player.HasDingque {
 			dingque = player.DingqueSuit
 		}
+		melds := make([]value.MeldView, 0, len(player.Melds))
+		for _, meld := range player.Melds {
+			melds = append(melds, value.MeldView{
+				Kind:     meld.Kind,
+				Tiles:    append([]entity.Tile(nil), meld.Tiles...),
+				FromSeat: meld.FromSeat,
+			})
+		}
+		var revealed []entity.Tile
+		if player.Won || current.Phase == constant.HandPhaseEnded {
+			revealed = append([]entity.Tile{}, player.Tiles...)
+		}
 		view.Players = append(view.Players, value.HandPlayerView{
-			SeatIndex:   seat,
-			UserId:      player.UserId,
-			Nickname:    nickname,
-			Avatar:      avatar,
-			IsBot:       player.IsBot,
-			TileCount:   len(player.Tiles),
-			DingqueSuit: dingque,
-			HasDingque:  player.HasDingque,
-			IsDealer:    seat == current.DealerSeat,
-			IsActing:    seat == current.ActingSeat,
+			SeatIndex:     seat,
+			UserId:        player.UserId,
+			Nickname:      nickname,
+			Avatar:        avatar,
+			IsBot:         player.IsBot,
+			TileCount:     len(player.Tiles),
+			DingqueSuit:   dingque,
+			HasDingque:    player.HasDingque,
+			IsDealer:      seat == current.DealerSeat,
+			IsActing:      seat == current.ActingSeat,
+			IsWon:         player.Won,
+			Melds:         melds,
+			RevealedTiles: revealed,
 		})
+	}
+	return view
+}
+
+func copyWins(wins []entity.Win) []value.Win {
+	if len(wins) == 0 {
+		return nil
+	}
+	copied := make([]value.Win, 0, len(wins))
+	for _, win := range wins {
+		current := win
+		current.Fans = append([]value.FanItem(nil), win.Fans...)
+		current.Payers = append([]int(nil), win.Payers...)
+		copied = append(copied, current)
+	}
+	return copied
+}
+
+func projectScoreboard(current *entity.Hand, settlement *value.Settlement) []value.ScoreboardEntry {
+	entries := make([]value.ScoreboardEntry, constant.SeatCount)
+	for seat := range entries {
+		entries[seat].SeatIndex = seat
+	}
+	if settlement != nil {
+		for _, entry := range settlement.Entries {
+			if entry.SeatIndex < 0 || entry.SeatIndex >= constant.SeatCount {
+				continue
+			}
+			entries[entry.SeatIndex].Delta = entry.DeltaCoins
+		}
+		return entries
+	}
+	for _, transfer := range current.ScoreLedger {
+		if transfer.FromSeat >= 0 && transfer.FromSeat < constant.SeatCount {
+			entries[transfer.FromSeat].Delta -= transfer.Amount
+		}
+		if transfer.ToSeat >= 0 && transfer.ToSeat < constant.SeatCount {
+			entries[transfer.ToSeat].Delta += transfer.Amount
+		}
+	}
+	return entries
+}
+
+func projectClaimWindow(current *entity.Hand, viewerSeat int) *value.ClaimWindowView {
+	window := current.ClaimWindow
+	if window == nil {
+		return nil
+	}
+	view := &value.ClaimWindowView{
+		HandId:   current.Id,
+		WindowId: window.Id,
+		FromSeat: window.FromSeat,
+		Tile:     window.Tile,
+		TurnSeq:  window.TurnSeq,
+		RobKong:  window.RobKong,
+		Deadline: window.Deadline,
+	}
+	if viewerSeat < 0 {
+		return view
+	}
+	if response, responded := window.Responses[viewerSeat]; responded {
+		view.Responded = true
+		view.MyResponse = response.Kind
+		return view
+	}
+	for _, seat := range window.Eligible {
+		if seat != viewerSeat {
+			continue
+		}
+		view.Options = append([]value.ClaimOption(nil), window.Options[viewerSeat]...)
+		break
 	}
 	return view
 }

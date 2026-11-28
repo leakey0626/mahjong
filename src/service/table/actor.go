@@ -384,8 +384,10 @@ func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) 
 		return a.handleAddBot(command.UserId, payload, now)
 	case *value.RemoveBotCommand:
 		return a.handleRemoveBot(command.UserId, payload, now)
-	case *value.ClaimCommand, *value.PassCommand:
-		return status_code.ActionNotAllowed.ToError("claim is not supported yet")
+	case *value.ClaimCommand:
+		return a.handleClaim(command.UserId, payload, now)
+	case *value.PassCommand:
+		return a.handlePass(command.UserId, payload, now)
 	default:
 		return status_code.ParamInvalid.ToError("unknown command kind")
 	}

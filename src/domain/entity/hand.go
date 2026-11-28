@@ -19,6 +19,13 @@ type Hand struct {
 	StartTime       int64
 	EndTime         int64
 	EndReason       constant.HandEndReason
+	ClaimSeq        int64
+	ClaimWindow     *ClaimWindow
+	TurnOptions     []ClaimOption
+	Wins            []Win
+	WinTiles        []Tile
+	ScoreLedger     []ScoreTransfer
+	AfterKongSeat   int
 }
 
 // HandPlayer 是某个座位在这一手牌中的私有状态。
@@ -29,6 +36,8 @@ type HandPlayer struct {
 	DingqueSuit constant.Suit
 	HasDingque  bool
 	LastDrawn   *Tile
+	Melds       []Meld
+	Won         bool
 }
 
 // Discard 是一条弃牌记录。
@@ -88,4 +97,104 @@ func (h *Hand) DiscardCount() int {
 		total += len(h.Discards[seat])
 	}
 	return total
+}
+
+// MeldTileCount 返回所有副露中的实体牌总数。
+func (h *Hand) MeldTileCount() int {
+	total := 0
+	for _, player := range h.Players {
+		if player == nil {
+			continue
+		}
+		for _, meld := range player.Melds {
+			total += len(meld.Tiles)
+		}
+	}
+	return total
+}
+
+// NextActiveSeat 从 after 开始按座位序找到下一个未胡座位，找不到返回 -1。
+func (h *Hand) NextActiveSeat(after int) int {
+	for offset := 1; offset <= constant.SeatCount; offset++ {
+		seat := (after + offset) % constant.SeatCount
+		player := h.PlayerAt(seat)
+		if player != nil && !player.Won {
+			return seat
+		}
+	}
+	return -1
+}
+
+// HasDingqueTiles 报告座位是否仍持有定缺花色的牌（含副露）。
+func (h *Hand) HasDingqueTiles(seat int) bool {
+	player := h.PlayerAt(seat)
+	if player == nil || !player.HasDingque {
+		return false
+	}
+	for _, tile := range player.Tiles {
+		if tile.Suit == player.DingqueSuit {
+			return true
+		}
+	}
+	for _, meld := range player.Melds {
+		for _, tile := range meld.Tiles {
+			if tile.Suit == player.DingqueSuit {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MeldCount 返回座位的副露总数。
+func (h *Hand) MeldCount(seat int) int {
+	player := h.PlayerAt(seat)
+	if player == nil {
+		return 0
+	}
+	return len(player.Melds)
+}
+
+// ExposedMeldCount 返回座位的明副露数，暗杠不计入。
+func (h *Hand) ExposedMeldCount(seat int) int {
+	player := h.PlayerAt(seat)
+	if player == nil {
+		return 0
+	}
+	count := 0
+	for _, meld := range player.Melds {
+		if meld.Kind != constant.MeldKindKongConcealed {
+			count++
+		}
+	}
+	return count
+}
+
+// WonCount 返回已胡座位数。
+func (h *Hand) WonCount() int {
+	count := 0
+	for seat := 0; seat < constant.SeatCount; seat++ {
+		if player := h.PlayerAt(seat); player != nil && player.Won {
+			count++
+		}
+	}
+	return count
+}
+
+// FindMeld 返回座位指定牌的第一副副露与下标。
+func (h *Hand) FindMeld(seat int, tile Tile, kind constant.MeldKind) (int, *Meld) {
+	player := h.PlayerAt(seat)
+	if player == nil {
+		return -1, nil
+	}
+	for index := range player.Melds {
+		meld := &player.Melds[index]
+		if meld.Kind != kind || len(meld.Tiles) == 0 {
+			continue
+		}
+		if meld.Tiles[0].Equal(tile) {
+			return index, meld
+		}
+	}
+	return -1, nil
 }
