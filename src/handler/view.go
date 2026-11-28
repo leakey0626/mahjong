@@ -7,13 +7,20 @@ import (
 	"mahjong/src/converter"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
+	"mahjong/src/protocol/httpapi"
 )
 
 // View 处理牌桌视图请求。
 func (h *Handler) View(w http.ResponseWriter, r *http.Request) {
+	resp := &httpapi.GetViewResponse{BaseResp: &httpapi.BaseResp{}}
 	info, ok := authFrom(r.Context())
 	if !ok {
-		h.writeError(w, r, status_code.Unauthorized.ToError("missing session"))
+		h.writeBaseError(w, r, resp, status_code.Unauthorized.ToError("missing session"))
+		return
+	}
+	userId, err := requestedUserId(r, info.userId)
+	if err != nil {
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
 	query := r.URL.Query()
@@ -27,25 +34,36 @@ func (h *Handler) View(w http.ResponseWriter, r *http.Request) {
 		sinceRaw = query.Get("since_seq")
 	}
 	if sinceRaw != "" {
-		parsed, err := strconv.ParseInt(sinceRaw, 10, 64)
-		if err != nil || parsed < 0 {
-			h.writeError(w, r, status_code.ParamInvalid.ToError("invalid since_seq"))
+		parsed, parseErr := strconv.ParseInt(sinceRaw, 10, 64)
+		if parseErr != nil || parsed < 0 {
+			h.writeBaseError(w, r, resp, status_code.ParamInvalid.ToError("invalid since_seq"))
 			return
 		}
 		sinceSeq = parsed
 	}
+	snapshot := false
+	if raw := query.Get("snapshot"); raw != "" {
+		parsed, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			h.writeBaseError(w, r, resp, status_code.ParamInvalid.ToError("invalid snapshot"))
+			return
+		}
+		snapshot = parsed
+	}
 	if h.tables == nil {
-		h.writeError(w, r, status_code.InternalError.ToError("table service is not configured"))
+		h.writeBaseError(w, r, resp, status_code.InternalError.ToError("table service is not configured"))
 		return
 	}
-	view, err := h.tables.View(r.Context(), value.ViewQueryParam{
-		UserId:   info.userId,
+	view, viewErr := h.tables.View(r.Context(), value.ViewQueryParam{
+		UserId:   userId,
 		TableId:  tableId,
 		SinceSeq: sinceSeq,
+		Snapshot: snapshot,
 	})
-	if err != nil {
-		h.writeError(w, r, err)
+	if viewErr != nil {
+		h.writeBaseError(w, r, resp, viewErr)
 		return
 	}
-	h.writeSuccess(w, r, converter.ToTableView(view))
+	resp.View = converter.ToTableView(view)
+	h.writeResponse(w, r, resp)
 }

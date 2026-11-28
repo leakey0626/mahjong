@@ -92,8 +92,9 @@ func (m *Module) Init() error {
 		BotProfiles: bundle.Profiles,
 		LoadUsers:   bundle.Core.Users().MGetByIds,
 		CreateStint: bundle.Core.Txn().CreateStint,
-		SettleStint: bundle.Core.Txn().SettleStint,
-		EndTable:    bundle.Core.Txn().EndTable,
+		SettleHand:  bundle.Core.Txn().SettleHand,
+		CloseStint:  bundle.Core.Txn().CloseStint,
+		CloseTable:  bundle.Core.Txn().CloseTable,
 	}, m.options.MaxTables)
 
 	sessions := auth.NewStore(sessionTTL)
@@ -109,6 +110,7 @@ func (m *Module) Init() error {
 			}
 			return ledger.Coins, ledger.Stints, nil
 		},
+		LoadSettlements: bundle.Core.Settlements().ListByUser,
 	})
 
 	httpHandler := handler.New(handler.Deps{
@@ -116,6 +118,7 @@ func (m *Module) Init() error {
 		Login:      loginService,
 		Tables:     manager,
 		Health:     bundle.Health,
+		SystemBots: bundle.Profiles.List,
 		TrustProxy: m.options.TrustProxy,
 	})
 

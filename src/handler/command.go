@@ -11,23 +11,24 @@ import (
 
 // Command 处理牌桌命令请求。
 func (h *Handler) Command(w http.ResponseWriter, r *http.Request) {
+	resp := &httpapi.SubmitCommandResponse{BaseResp: &httpapi.BaseResp{}}
 	info, ok := authFrom(r.Context())
 	if !ok {
-		h.writeError(w, r, status_code.Unauthorized.ToError("missing session"))
+		h.writeBaseError(w, r, resp, status_code.Unauthorized.ToError("missing session"))
 		return
 	}
 	var request httpapi.CommandRequest
 	if err := decodeJSON(w, r, &request, false); err != nil {
-		h.writeError(w, r, err)
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
 	payload, err := converter.ToCommandPayload(request)
 	if err != nil {
-		h.writeError(w, r, err)
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
 	if h.tables == nil {
-		h.writeError(w, r, status_code.InternalError.ToError("table service is not configured"))
+		h.writeBaseError(w, r, resp, status_code.InternalError.ToError("table service is not configured"))
 		return
 	}
 	result, submitErr := h.tables.Submit(r.Context(), value.Command{
@@ -38,12 +39,12 @@ func (h *Handler) Command(w http.ResponseWriter, r *http.Request) {
 	})
 	data := converter.ToCommandResult(result)
 	if submitErr != nil {
-		var errorData any
 		if result.View != nil {
-			errorData = data
+			resp.Result = &data
 		}
-		h.writeResult(w, r, errorData, submitErr)
+		h.writeBaseError(w, r, resp, submitErr)
 		return
 	}
-	h.writeSuccess(w, r, data)
+	resp.Result = &data
+	h.writeResponse(w, r, resp)
 }

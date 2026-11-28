@@ -20,6 +20,7 @@ type TableView struct {
 	Hand           *HandView
 	TableEnded     bool
 	Config         *entity.TableConfig
+	MyCoins        *int64
 	Events         []Event
 }
 
@@ -34,6 +35,7 @@ type SeatView struct {
 	Status       constant.SeatStatus
 	DingqueSuit  constant.Suit
 	HasDingque   bool
+	SessionDelta int64
 }
 
 // DiscardView 是一条公开弃牌。

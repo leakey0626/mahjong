@@ -155,11 +155,11 @@ func TestActorSeatReleaseResetsSequence(t *testing.T) {
 	if created[0].Stint.UserId != 100 || created[1].Stint.UserId != 200 || created[2].Stint.UserId != 100 {
 		t.Fatalf("unexpected stint owners %+v", created)
 	}
-	settled := env.persist.settledParams()
-	if len(settled) != 1 {
-		t.Fatalf("expected one settled stint, got %d", len(settled))
+	closed := env.persist.closedParams()
+	if len(closed) != 1 {
+		t.Fatalf("expected one closed stint, got %d", len(closed))
 	}
-	if settled[0].StintId != created[0].Stint.Id || settled[0].ExitCoins != created[0].Stint.Entry {
-		t.Fatalf("unexpected settled stint %+v", settled[0])
+	if closed[0].StintId != created[0].Stint.Id {
+		t.Fatalf("unexpected closed stint %+v", closed[0])
 	}
 }

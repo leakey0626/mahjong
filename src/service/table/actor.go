@@ -34,6 +34,7 @@ type actorRequest struct {
 	command  value.Command
 	viewerId int64
 	sinceSeq int64
+	snapshot bool
 	reply    chan actorReply
 }
 
@@ -63,6 +64,13 @@ type Actor struct {
 	botPending         map[string]struct{}
 	pendingSince       map[int]int64
 	releaseRetryAt     int64
+
+	endedSettlement    *value.Settlement
+	capturedHandId     string
+	balances           map[int64]int64
+	pendingSettlements map[string]*pendingSettlement
+	lastSeenSeq        map[int64]int64
+	finalViews         map[int64]*value.TableView
 }
 
 // NewActor 构造单张牌桌的 actor；调用 Bootstrap 后才可通过 Run 开始处理请求。
@@ -86,6 +94,10 @@ func NewActor(deps Deps, table *entity.Table, bus eventbus.Bus, callbacks Callba
 		botPending:         make(map[string]struct{}),
 		pendingSince:       make(map[int]int64),
 		lastDisconnectScan: deps.Now(),
+		balances:           make(map[int64]int64),
+		pendingSettlements: make(map[string]*pendingSettlement),
+		lastSeenSeq:        make(map[int64]int64),
+		finalViews:         make(map[int64]*value.TableView),
 	}
 }
 
@@ -158,9 +170,12 @@ func (a *Actor) Abort(ctx context.Context) {
 	if a.closed {
 		return
 	}
+	now := a.deps.Now()
 	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := a.closeOpenStints(closeCtx, a.deps.Now()); err != nil {
+	a.captureSettlement(ctx, now)
+	a.retryPendingSettlements(ctx, now, true)
+	if err := a.closeOpenStints(closeCtx, now); err != nil {
 		log.CtxErrorFmt(ctx, "abort table %s stints: %v", a.table.Id, err)
 	}
 	a.closed = true
@@ -193,12 +208,12 @@ func (a *Actor) Submit(ctx context.Context, command value.Command) (value.Comman
 }
 
 // View 返回指定观察者的增量视图。
-func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64) (*value.TableView, value.Error) {
+func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64, snapshot bool) (*value.TableView, value.Error) {
 	if viewerId <= 0 || viewerId >= constant.BotUserIDBase {
 		return nil, status_code.PermissionDenied.ToError("invalid viewer")
 	}
 	reply := make(chan actorReply, 1)
-	request := actorRequest{kind: actorRequestView, viewerId: viewerId, sinceSeq: sinceSeq, reply: reply}
+	request := actorRequest{kind: actorRequestView, viewerId: viewerId, sinceSeq: sinceSeq, snapshot: snapshot, reply: reply}
 	select {
 	case a.commands <- request:
 	case <-ctx.Done():
@@ -288,6 +303,9 @@ func (a *Actor) Meta() Meta {
 
 // Emit 将手牌服务产生的事件发布到本桌总线。
 func (a *Actor) Emit(kind constant.EventKind, payload value.EventPayload) {
+	if ended, ok := payload.(*value.HandEndedEvent); ok && ended.Settlement != nil {
+		a.endedSettlement = ended.Settlement
+	}
 	event := a.bus.Publish(kind, payload, a.deps.Now())
 	a.stateSeq = event.Seq
 }
@@ -302,7 +320,11 @@ func (a *Actor) handleRequest(ctx context.Context, request actorRequest) {
 		if seat := a.table.SeatOf(request.viewerId); seat >= 0 {
 			a.table.Seats[seat].LastActiveAt = now
 		}
-		request.reply <- actorReply{view: a.project(ctx, request.viewerId, request.sinceSeq, now)}
+		sinceSeq := request.sinceSeq
+		if request.snapshot {
+			sinceSeq = a.bus.Seq()
+		}
+		request.reply <- actorReply{view: a.project(ctx, request.viewerId, sinceSeq, now)}
 		return
 	}
 	result, err := a.handleCommand(ctx, request.command)
@@ -315,6 +337,9 @@ func (a *Actor) handleCommand(ctx context.Context, command value.Command) (value
 		return empty, status_code.PermissionDenied.ToError("invalid command user")
 	}
 	if a.closed {
+		if view := a.finalViews[command.UserId]; view != nil {
+			return value.CommandResult{Seq: command.Seq, TableId: view.TableId, View: view}, nil
+		}
 		return empty, status_code.TableNotFound.ToError("table closed")
 	}
 	if command.Seq <= 0 {
@@ -396,10 +421,15 @@ func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) 
 func (a *Actor) project(ctx context.Context, viewerId int64, sinceSeq int64, now int64) *value.TableView {
 	var settlement *value.Settlement
 	if current := a.table.Hand; current != nil && current.Phase == constant.HandPhaseEnded {
-		settlement = a.settle.LastSettlement(current.Id)
+		settlement = a.settlementFor(current.Id)
+	}
+	var myCoins *int64
+	if coins, ok := a.balances[viewerId]; ok {
+		current := coins
+		myCoins = &current
 	}
 	nextCommandSeq := a.sequences[viewerId] + 1
-	return a.projector.Project(
+	view := a.projector.Project(
 		ctx,
 		a.table,
 		viewerId,
@@ -408,8 +438,20 @@ func (a *Actor) project(ctx context.Context, viewerId int64, sinceSeq int64, now
 		now,
 		a.closed,
 		settlement,
+		myCoins,
 		a.bus.Since(sinceSeq),
 	)
+	if viewerId > 0 && viewerId < constant.BotUserIDBase {
+		a.lastSeenSeq[viewerId] = view.Seq
+	}
+	return view
+}
+
+func (a *Actor) settlementFor(handId string) *value.Settlement {
+	if a.endedSettlement != nil && a.endedSettlement.HandId == handId {
+		return a.endedSettlement
+	}
+	return a.settle.LastSettlement(handId)
 }
 
 func (a *Actor) syncMeta() {

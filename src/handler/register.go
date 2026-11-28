@@ -11,17 +11,18 @@ import (
 
 // Register 处理注册请求。
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
+	resp := &httpapi.LoginResponse{BaseResp: &httpapi.BaseResp{}}
 	if !h.registerIPLimiter.Take(h.clientIP(r)) {
-		h.writeError(w, r, status_code.TooManyRequests.ToError("too many registration attempts"))
+		h.writeBaseError(w, r, resp, status_code.TooManyRequests.ToError("too many registration attempts"))
 		return
 	}
 	var request httpapi.RegisterRequest
 	if err := decodeJSON(w, r, &request, false); err != nil {
-		h.writeError(w, r, err)
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
 	if h.login == nil {
-		h.writeError(w, r, status_code.InternalError.ToError("login service is not configured"))
+		h.writeBaseError(w, r, resp, status_code.InternalError.ToError("login service is not configured"))
 		return
 	}
 	result, err := h.login.Register(r.Context(), value.RegisterParam{
@@ -30,12 +31,11 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		InviteCode: request.InviteCode,
 	})
 	if err != nil {
-		h.writeError(w, r, err)
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
-	h.writeSuccess(w, r, httpapi.LoginData{
-		UserId: result.UserId,
-		Token:  result.Token,
-		View:   converter.ToTableView(result.Table),
-	})
+	resp.UserId = result.UserId
+	resp.Token = result.Token
+	resp.View = converter.ToTableView(result.Table)
+	h.writeResponse(w, r, resp)
 }

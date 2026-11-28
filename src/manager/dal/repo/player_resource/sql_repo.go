@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strings"
 
+	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
@@ -74,7 +75,7 @@ func (r *sqlRepo) Create(ctx context.Context, resource *entity.PlayerResource) v
 }
 
 func (r *sqlRepo) Increment(ctx context.Context, userId int64, delta int64, now int64) value.Error {
-	if userId <= 0 || now <= 0 {
+	if userId <= 0 || userId >= constant.BotUserIDBase || now <= 0 {
 		return dalinternal.ParamError("invalid player resource increment")
 	}
 	_, err := r.db.ExecContext(ctx,

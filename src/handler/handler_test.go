@@ -76,17 +76,18 @@ func (s *stubUsers) Create(ctx context.Context, user *entity.User) (int64, value
 	return user.Id, nil
 }
 
+type baseResp struct {
+	Code    int64  `json:"code"`
+	Message string `json:"message"`
+}
+
 type envelope struct {
-	Code       int64           `json:"code"`
-	Message    string          `json:"message"`
-	Data       json.RawMessage `json:"data"`
-	ServerTime int64           `json:"server_time"`
+	BaseResp *baseResp `json:"base_resp"`
 }
 
 func newTestHandler(deps Deps) (*Handler, *auth.Store) {
 	store := auth.NewStoreWithClock(time.Hour, func() int64 { return 1700 })
 	deps.Sessions = store
-	deps.Now = func() int64 { return 1700 }
 	return New(deps), store
 }
 
@@ -108,6 +109,25 @@ func serve(t *testing.T, h http.Handler, req *http.Request) (*httptest.ResponseR
 		t.Fatalf("decode envelope %q: %v", rec.Body.String(), err)
 	}
 	return rec, env
+}
+
+func decodeResponse[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var resp T
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+	}
+	return resp
+}
+
+func requireBaseCode(t *testing.T, env envelope, code status_code.Code) {
+	t.Helper()
+	if env.BaseResp == nil {
+		t.Fatalf("missing base_resp")
+	}
+	if env.BaseResp.Code != int64(code) {
+		t.Fatalf("base code = %d, want %d (%s)", env.BaseResp.Code, code, env.BaseResp.Message)
+	}
 }
 
 func TestAuthMiddleware(t *testing.T) {
@@ -158,8 +178,8 @@ func TestAuthMiddleware(t *testing.T) {
 				}
 				return
 			}
-			if env.Code != tc.code {
-				t.Fatalf("code = %d, want %d", env.Code, tc.code)
+			if env.BaseResp == nil || env.BaseResp.Code != tc.code {
+				t.Fatalf("base_resp = %+v, want code %d", env.BaseResp, tc.code)
 			}
 		})
 	}
@@ -185,9 +205,10 @@ func TestCommandEndpoint(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
 
-		if rec.Code != http.StatusOK || env.Code != 0 {
-			t.Fatalf("status=%d code=%d, want 200/0", rec.Code, env.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		requireBaseCode(t, env, status_code.Success)
 		if captured.UserId != 7 || captured.TableId != "t1" || captured.Seq != 3 {
 			t.Fatalf("command = %+v", captured)
 		}
@@ -198,12 +219,10 @@ func TestCommandEndpoint(t *testing.T) {
 		if discard.HandId != "h1" || discard.ViewSeq != 9 || discard.Tile.Suit != 1 || discard.Tile.Rank != 2 {
 			t.Fatalf("payload = %+v", discard)
 		}
-		var data httpapi.CommandResultDTO
-		if err := json.Unmarshal(env.Data, &data); err != nil {
-			t.Fatalf("decode data: %v", err)
-		}
-		if !data.Accepted || data.TableId != "t1" || data.View == nil || data.View.MySeat != 1 {
-			t.Fatalf("data = %+v", data)
+		resp := decodeResponse[httpapi.SubmitCommandResponse](t, rec)
+		if resp.Result == nil || !resp.Result.Accepted || resp.Result.TableId != "t1" ||
+			resp.Result.View == nil || resp.Result.View.MySeat != 1 {
+			t.Fatalf("result = %+v", resp.Result)
 		}
 	})
 
@@ -221,15 +240,13 @@ func TestCommandEndpoint(t *testing.T) {
 		req.Header.Set("X-Token", token)
 		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
 
-		if rec.Code != http.StatusOK || env.Code != int64(status_code.StaleView) {
-			t.Fatalf("status=%d code=%d", rec.Code, env.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
 		}
-		var data httpapi.CommandResultDTO
-		if err := json.Unmarshal(env.Data, &data); err != nil {
-			t.Fatalf("decode data: %v", err)
-		}
-		if data.View == nil || data.View.TableId != "t1" {
-			t.Fatalf("expected view in error data, got %+v", data)
+		requireBaseCode(t, env, status_code.StaleView)
+		resp := decodeResponse[httpapi.SubmitCommandResponse](t, rec)
+		if resp.Result == nil || resp.Result.View == nil || resp.Result.View.TableId != "t1" {
+			t.Fatalf("expected view in error result, got %+v", resp.Result)
 		}
 	})
 
@@ -241,12 +258,14 @@ func TestCommandEndpoint(t *testing.T) {
 		token := newToken(t, store, 7)
 		req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(`{"table_id":"t1","seq":1,"kind":2}`))
 		req.Header.Set("X-Token", token)
-		_, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
-		if env.Code != int64(status_code.TableNotFound) {
-			t.Fatalf("code = %d", env.Code)
+		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 for 2xxxx business rejection", rec.Code)
 		}
-		if string(env.Data) != "null" {
-			t.Fatalf("data = %s, want null", env.Data)
+		requireBaseCode(t, env, status_code.TableNotFound)
+		resp := decodeResponse[httpapi.SubmitCommandResponse](t, rec)
+		if resp.Result != nil {
+			t.Fatalf("result = %+v, want nil", resp.Result)
 		}
 	})
 
@@ -256,9 +275,10 @@ func TestCommandEndpoint(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(`{"table_id":"t1","seq":1,"kind":5}`))
 		req.Header.Set("X-Token", token)
 		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
-		if rec.Code != http.StatusOK || env.Code != int64(status_code.ParamInvalid) {
-			t.Fatalf("status=%d code=%d, want 200/10001", rec.Code, env.Code)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", rec.Code)
 		}
+		requireBaseCode(t, env, status_code.ParamInvalid)
 	})
 }
 
@@ -275,9 +295,10 @@ func TestCommandEndpointClaimAndPass(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
-		if rec.Code != http.StatusOK || env.Code != 0 {
-			t.Fatalf("status=%d code=%d, want 200/0", rec.Code, env.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		requireBaseCode(t, env, status_code.Success)
 		claim, ok := captured.Payload.(*value.ClaimCommand)
 		if !ok {
 			t.Fatalf("payload type = %T, want *value.ClaimCommand", captured.Payload)
@@ -300,9 +321,10 @@ func TestCommandEndpointClaimAndPass(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
-		if rec.Code != http.StatusOK || env.Code != 0 {
-			t.Fatalf("status=%d code=%d, want 200/0", rec.Code, env.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		requireBaseCode(t, env, status_code.Success)
 		pass, ok := captured.Payload.(*value.PassCommand)
 		if !ok {
 			t.Fatalf("payload type = %T, want *value.PassCommand", captured.Payload)
@@ -328,9 +350,10 @@ func TestCommandEndpointClaimAndPass(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/commands", strings.NewReader(tc.body))
 			req.Header.Set("X-Token", token)
 			rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Command)), req)
-			if rec.Code != http.StatusOK || env.Code != int64(status_code.ParamInvalid) {
-				t.Fatalf("status=%d code=%d, want 200/%d", rec.Code, env.Code, status_code.ParamInvalid)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", rec.Code)
 			}
+			requireBaseCode(t, env, status_code.ParamInvalid)
 		})
 	}
 }
@@ -358,19 +381,14 @@ func TestCreateTableEndpoint(t *testing.T) {
 			token := newToken(t, store, 7)
 			req := httptest.NewRequest(http.MethodPost, "/tables", strings.NewReader(tc.body))
 			req.Header.Set("X-Token", token)
-			_, env := serve(t, handler.Auth(http.HandlerFunc(handler.CreateTable)), req)
-			if env.Code != 0 {
-				t.Fatalf("code = %d, message = %s", env.Code, env.Message)
-			}
+			rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.CreateTable)), req)
+			requireBaseCode(t, env, status_code.Success)
 			if gotOptions.BotCount != tc.botCount {
 				t.Fatalf("bot count = %d, want %d", gotOptions.BotCount, tc.botCount)
 			}
-			var view httpapi.TableViewDTO
-			if err := json.Unmarshal(env.Data, &view); err != nil {
-				t.Fatalf("decode view: %v", err)
-			}
-			if view.TableId != "t9" || view.NextCommandSeq != 1 || view.HostSeat != 0 {
-				t.Fatalf("view = %+v", view)
+			resp := decodeResponse[httpapi.CreateTableResponse](t, rec)
+			if resp.View == nil || resp.View.TableId != "t9" || resp.View.NextCommandSeq != 1 || resp.View.HostSeat != 0 {
+				t.Fatalf("view = %+v", resp.View)
 			}
 		})
 	}
@@ -395,16 +413,11 @@ func TestListTablesEndpoint(t *testing.T) {
 	token := newToken(t, store, 7)
 	req := httptest.NewRequest(http.MethodGet, "/tables", nil)
 	req.Header.Set("X-Token", token)
-	_, env := serve(t, handler.Auth(http.HandlerFunc(handler.ListTables)), req)
-	if env.Code != 0 {
-		t.Fatalf("code = %d", env.Code)
-	}
-	var data httpapi.TableListData
-	if err := json.Unmarshal(env.Data, &data); err != nil {
-		t.Fatalf("decode data: %v", err)
-	}
-	if len(data.Tables) != 1 || data.Tables[0].TableId != "t1" || data.Tables[0].BotCount != 2 || data.Tables[0].WallRemaining != 30 {
-		t.Fatalf("data = %+v", data)
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.ListTables)), req)
+	requireBaseCode(t, env, status_code.Success)
+	resp := decodeResponse[httpapi.ListTablesResponse](t, rec)
+	if len(resp.Tables) != 1 || resp.Tables[0].TableId != "t1" || resp.Tables[0].BotCount != 2 || resp.Tables[0].WallRemaining != 30 {
+		t.Fatalf("tables = %+v", resp.Tables)
 	}
 }
 
@@ -417,29 +430,56 @@ func TestViewEndpoint(t *testing.T) {
 	handler, store := newTestHandler(Deps{Tables: tables})
 	token := newToken(t, store, 7)
 
-	req := httptest.NewRequest(http.MethodGet, "/view?tableId=t1&sinceSeq=5", nil)
+	req := httptest.NewRequest(http.MethodGet, "/view?tableId=t1&sinceSeq=5&userId=7&snapshot=1", nil)
 	req.Header.Set("X-Token", token)
 	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.View)), req)
-	if rec.Code != http.StatusOK || env.Code != 0 {
-		t.Fatalf("status=%d code=%d", rec.Code, env.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if got.UserId != 7 || got.TableId != "t1" || got.SinceSeq != 5 {
+	requireBaseCode(t, env, status_code.Success)
+	if got.UserId != 7 || got.TableId != "t1" || got.SinceSeq != 5 || !got.Snapshot {
 		t.Fatalf("param = %+v", got)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/view?table_id=t2&since_seq=3", nil)
 	req.Header.Set("X-Token", token)
 	_, env = serve(t, handler.Auth(http.HandlerFunc(handler.View)), req)
-	if env.Code != 0 || got.TableId != "t2" || got.SinceSeq != 3 {
-		t.Fatalf("snake_case param = %+v, code = %d", got, env.Code)
+	requireBaseCode(t, env, status_code.Success)
+	if got.TableId != "t2" || got.SinceSeq != 3 || got.Snapshot {
+		t.Fatalf("snake_case param = %+v", got)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/view?tableId=t1&sinceSeq=abc", nil)
 	req.Header.Set("X-Token", token)
 	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.View)), req)
-	if rec.Code != http.StatusOK || env.Code != int64(status_code.ParamInvalid) {
-		t.Fatalf("invalid since status=%d code=%d", rec.Code, env.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
 	}
+	requireBaseCode(t, env, status_code.ParamInvalid)
+
+	req = httptest.NewRequest(http.MethodGet, "/view?snapshot=abc", nil)
+	req.Header.Set("X-Token", token)
+	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.View)), req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	requireBaseCode(t, env, status_code.ParamInvalid)
+
+	req = httptest.NewRequest(http.MethodGet, "/view?userId=8", nil)
+	req.Header.Set("X-Token", token)
+	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.View)), req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	requireBaseCode(t, env, status_code.PermissionDenied)
+
+	req = httptest.NewRequest(http.MethodGet, "/view?userId=abc", nil)
+	req.Header.Set("X-Token", token)
+	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.View)), req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	requireBaseCode(t, env, status_code.ParamInvalid)
 }
 
 func TestLogoutEndpointWithoutLoginService(t *testing.T) {
@@ -447,12 +487,14 @@ func TestLogoutEndpointWithoutLoginService(t *testing.T) {
 	token := newToken(t, store, 7)
 	req := httptest.NewRequest(http.MethodPost, "/logout", nil)
 	req.Header.Set("X-Token", token)
-	_, env := serve(t, handler.Auth(http.HandlerFunc(handler.Logout)), req)
-	if env.Code != 0 {
-		t.Fatalf("code = %d", env.Code)
-	}
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Logout)), req)
+	requireBaseCode(t, env, status_code.Success)
 	if _, ok := store.Validate(token); ok {
 		t.Fatal("token still valid after logout")
+	}
+	resp := decodeResponse[httpapi.LogoutResponse](t, rec)
+	if resp.BaseResp == nil {
+		t.Fatalf("missing base_resp")
 	}
 }
 
@@ -471,86 +513,209 @@ func TestRegisterAndLoginEndpoints(t *testing.T) {
 			return encoded == "hashed:"+plain
 		},
 	})
-	handler := New(Deps{Sessions: store, Login: loginService, Now: func() int64 { return 1700 }})
+	handler := New(Deps{Sessions: store, Login: loginService})
 
 	req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(`{"nickname":"bob","password":"123456","invite_code":"invite"}`))
 	rec, env := serve(t, http.HandlerFunc(handler.Register), req)
-	if rec.Code != http.StatusOK || env.Code != 0 {
-		t.Fatalf("register status=%d code=%d message=%s", rec.Code, env.Code, env.Message)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("register status = %d", rec.Code)
 	}
-	var loginData httpapi.LoginData
-	if err := json.Unmarshal(env.Data, &loginData); err != nil {
-		t.Fatalf("decode login data: %v", err)
-	}
+	requireBaseCode(t, env, status_code.Success)
+	loginData := decodeResponse[httpapi.LoginResponse](t, rec)
 	if loginData.UserId != 1 || loginData.Token == "" {
 		t.Fatalf("login data = %+v", loginData)
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(`{"nickname":"amy","password":"123456","invite_code":"wrong"}`))
-	_, env = serve(t, http.HandlerFunc(handler.Register), req)
-	if env.Code != int64(status_code.PermissionDenied) {
-		t.Fatalf("wrong invite code = %d", env.Code)
+	rec, env = serve(t, http.HandlerFunc(handler.Register), req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("wrong invite status = %d, want 403", rec.Code)
 	}
+	requireBaseCode(t, env, status_code.PermissionDenied)
 
-	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"account":"bob","password":"wrong"}`))
+	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"nickname":"bob","password":"wrong"}`))
 	rec, env = serve(t, http.HandlerFunc(handler.Login), req)
-	if rec.Code != http.StatusUnauthorized || env.Code != int64(status_code.Unauthorized) {
-		t.Fatalf("bad password status=%d code=%d", rec.Code, env.Code)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad password status = %d, want 401", rec.Code)
+	}
+	requireBaseCode(t, env, status_code.Unauthorized)
+
+	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"nickname":"bob","password":"123456"}`))
+	rec, env = serve(t, http.HandlerFunc(handler.Login), req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status = %d", rec.Code)
+	}
+	requireBaseCode(t, env, status_code.Success)
+	loginData = decodeResponse[httpapi.LoginResponse](t, rec)
+	if loginData.UserId != 1 || loginData.Token == "" {
+		t.Fatalf("login data = %+v", loginData)
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"account":"bob","password":"123456"}`))
 	rec, env = serve(t, http.HandlerFunc(handler.Login), req)
-	if rec.Code != http.StatusOK || env.Code != 0 {
-		t.Fatalf("login status=%d code=%d", rec.Code, env.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account alias status = %d", rec.Code)
 	}
-	if err := json.Unmarshal(env.Data, &loginData); err != nil {
-		t.Fatalf("decode login data: %v", err)
-	}
-	if loginData.UserId != 1 || loginData.Token == "" {
-		t.Fatalf("login data = %+v", loginData)
-	}
+	requireBaseCode(t, env, status_code.Success)
 }
 
 func TestLedgerEndpoint(t *testing.T) {
 	store := auth.NewStoreWithClock(time.Hour, func() int64 { return 1700 })
 	loginService := login.New(login.Deps{
 		LoadLedger: func(ctx context.Context, userId int64) (int64, []*entity.Stint, value.Error) {
-			return 250, []*entity.Stint{{Id: "s1", TableId: "t1", UserId: userId, SeatIndex: 2, Entry: 0, ExitCoins: 0}}, nil
+			return 250, []*entity.Stint{{Id: "s1", TableId: "t1", UserId: userId, SeatIndex: 2, Entry: 0, ExitCoins: -30}}, nil
 		},
 	})
-	handler := New(Deps{Sessions: store, Login: loginService, Now: func() int64 { return 1700 }})
+	handler := New(Deps{Sessions: store, Login: loginService})
 	token := newToken(t, store, 7)
-	req := httptest.NewRequest(http.MethodGet, "/ledger", nil)
+	req := httptest.NewRequest(http.MethodGet, "/ledger?userId=7", nil)
 	req.Header.Set("X-Token", token)
-	_, env := serve(t, handler.Auth(http.HandlerFunc(handler.Ledger)), req)
-	if env.Code != 0 {
-		t.Fatalf("code = %d", env.Code)
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Ledger)), req)
+	requireBaseCode(t, env, status_code.Success)
+	resp := decodeResponse[httpapi.LedgerResponse](t, rec)
+	if resp.Resource != 250 || len(resp.Stints) != 1 || resp.Stints[0].Id != "s1" ||
+		resp.Stints[0].SeatIndex != 2 || resp.Stints[0].ExitResources != -30 {
+		t.Fatalf("ledger = %+v", resp)
 	}
-	var data httpapi.LedgerData
-	if err := json.Unmarshal(env.Data, &data); err != nil {
-		t.Fatalf("decode data: %v", err)
+
+	req = httptest.NewRequest(http.MethodGet, "/ledger?userId=8", nil)
+	req.Header.Set("X-Token", token)
+	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.Ledger)), req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("mismatched userId status = %d, want 403", rec.Code)
 	}
-	if data.Coins != 250 || len(data.Stints) != 1 || data.Stints[0].Id != "s1" || data.Stints[0].SeatIndex != 2 {
-		t.Fatalf("data = %+v", data)
+	requireBaseCode(t, env, status_code.PermissionDenied)
+}
+
+func TestSettlementsEndpoint(t *testing.T) {
+	store := auth.NewStoreWithClock(time.Hour, func() int64 { return 1700 })
+	gotLimit := 0
+	loginService := login.New(login.Deps{
+		LoadSettlements: func(ctx context.Context, userId int64, limit int) ([]*entity.HandSettlement, value.Error) {
+			if userId != 7 {
+				t.Fatalf("userId = %d, want 7", userId)
+			}
+			gotLimit = limit
+			return []*entity.HandSettlement{{
+				HandId:     "h1",
+				TableId:    "t1",
+				StintId:    "s1",
+				UserId:     userId,
+				SeatIndex:  2,
+				DeltaCoins: -30,
+				EndReason:  constant.HandEndReasonWallEmpty,
+				CreateTime: 100,
+			}}, nil
+		},
+	})
+	handler := New(Deps{Sessions: store, Login: loginService})
+	token := newToken(t, store, 7)
+
+	req := httptest.NewRequest(http.MethodGet, "/settlements", nil)
+	req.Header.Set("X-Token", token)
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Settlements)), req)
+	requireBaseCode(t, env, status_code.Success)
+	if gotLimit != defaultSettlementLimit {
+		t.Fatalf("default limit = %d, want %d", gotLimit, defaultSettlementLimit)
+	}
+	resp := decodeResponse[httpapi.SettlementsResponse](t, rec)
+	if len(resp.Settlements) != 1 || resp.Settlements[0].HandId != "h1" ||
+		resp.Settlements[0].DeltaCoins != -30 || resp.Settlements[0].EndReason != int64(constant.HandEndReasonWallEmpty) {
+		t.Fatalf("settlements = %+v", resp.Settlements)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/settlements?limit=500", nil)
+	req.Header.Set("X-Token", token)
+	_, env = serve(t, handler.Auth(http.HandlerFunc(handler.Settlements)), req)
+	requireBaseCode(t, env, status_code.Success)
+	if gotLimit != maxSettlementLimit {
+		t.Fatalf("clamped limit = %d, want %d", gotLimit, maxSettlementLimit)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/settlements?limit=abc", nil)
+	req.Header.Set("X-Token", token)
+	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.Settlements)), req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid limit status = %d, want 400", rec.Code)
+	}
+	requireBaseCode(t, env, status_code.ParamInvalid)
+}
+
+func TestSystemBotsEndpoint(t *testing.T) {
+	handler, store := newTestHandler(Deps{SystemBots: func() []*entity.SystemBot {
+		return []*entity.SystemBot{
+			{BotID: 1, Name: "小满", Avatar: "bot-1"},
+			{BotID: 2, Name: "阿竹", Avatar: "bot-2"},
+		}
+	}})
+	token := newToken(t, store, 7)
+	req := httptest.NewRequest(http.MethodGet, "/system-bots", nil)
+	req.Header.Set("X-Token", token)
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.SystemBots)), req)
+	requireBaseCode(t, env, status_code.Success)
+	resp := decodeResponse[httpapi.SystemBotsResponse](t, rec)
+	if len(resp.Bots) != 2 {
+		t.Fatalf("bots = %+v", resp.Bots)
+	}
+	if resp.Bots[0].BotId != 1 || resp.Bots[0].UserId != constant.BotUserIDBase+1 ||
+		resp.Bots[0].Name != "小满" || resp.Bots[0].Avatar != "bot-1" {
+		t.Fatalf("bot = %+v", resp.Bots[0])
 	}
 }
 
 func TestHealthEndpoint(t *testing.T) {
 	handler, _ := newTestHandler(Deps{})
-	rec, env := serve(t, http.HandlerFunc(handler.Health), httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if rec.Code != http.StatusOK || env.Code != 0 {
-		t.Fatalf("healthy status=%d code=%d", rec.Code, env.Code)
+	rec := httptest.NewRecorder()
+	handler.Health(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthy status = %d", rec.Code)
 	}
-	if string(env.Data) != `{"status":"ok"}` {
-		t.Fatalf("data = %s", env.Data)
+	var healthy map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &healthy); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if healthy["status"] != "ok" {
+		t.Fatalf("health = %+v", healthy)
 	}
 
 	handler, _ = newTestHandler(Deps{Health: func(ctx context.Context) error {
 		return context.DeadlineExceeded
 	}})
-	rec, env = serve(t, http.HandlerFunc(handler.Health), httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if rec.Code != http.StatusInternalServerError || env.Code != int64(status_code.InternalError) {
-		t.Fatalf("unhealthy status=%d code=%d", rec.Code, env.Code)
+	rec = httptest.NewRecorder()
+	handler.Health(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unhealthy status = %d, want 503", rec.Code)
+	}
+	var degraded map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &degraded); err != nil {
+		t.Fatalf("decode degraded health: %v", err)
+	}
+	if degraded["status"] != "degraded" || degraded["message"] == "" {
+		t.Fatalf("degraded health = %+v", degraded)
+	}
+}
+
+func TestStatusForCode(t *testing.T) {
+	cases := []struct {
+		code   status_code.Code
+		status int
+	}{
+		{code: status_code.Success, status: http.StatusOK},
+		{code: status_code.ParamInvalid, status: http.StatusBadRequest},
+		{code: status_code.PermissionDenied, status: http.StatusForbidden},
+		{code: status_code.RequestCanceled, status: http.StatusRequestTimeout},
+		{code: status_code.RecordNotFound, status: http.StatusNotFound},
+		{code: status_code.Unauthorized, status: http.StatusUnauthorized},
+		{code: status_code.AlreadyExists, status: http.StatusConflict},
+		{code: status_code.TooManyRequests, status: http.StatusTooManyRequests},
+		{code: status_code.InternalError, status: http.StatusInternalServerError},
+		{code: status_code.TableNotFound, status: http.StatusOK},
+		{code: status_code.StaleView, status: http.StatusOK},
+	}
+	for _, tc := range cases {
+		if got := statusForCode(tc.code); got != tc.status {
+			t.Fatalf("statusForCode(%d) = %d, want %d", tc.code, got, tc.status)
+		}
 	}
 }
 

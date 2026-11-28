@@ -14,6 +14,7 @@ import (
 	"mahjong/src/kit/status_code"
 	dal "mahjong/src/manager/dal"
 	"mahjong/src/manager/dal/botprofile"
+	"mahjong/src/manager/dal/repo/handsettlement"
 	"mahjong/src/manager/dal/repo/player_resource"
 	"mahjong/src/manager/dal/repo/stint"
 	"mahjong/src/manager/dal/repo/user"
@@ -33,10 +34,11 @@ type Store struct {
 	lockConn *sql.Conn
 	lockName string
 
-	users     user.Repo
-	resources player_resource.Repo
-	stints    stint.Repo
-	txns      txn.Service
+	users       user.Repo
+	resources   player_resource.Repo
+	stints      stint.Repo
+	settlements handsettlement.Repo
+	txns        txn.Service
 
 	closeOnce sync.Once
 	closeErr  error
@@ -84,13 +86,14 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	}
 
 	store := &Store{
-		db:        db,
-		lockConn:  conn,
-		lockName:  lockName,
-		users:     user.NewSQLRepo(db),
-		resources: player_resource.NewSQLRepo(db),
-		stints:    stint.NewSQLRepo(db),
-		txns:      newTxnService(db),
+		db:          db,
+		lockConn:    conn,
+		lockName:    lockName,
+		users:       user.NewSQLRepo(db),
+		resources:   player_resource.NewSQLRepo(db),
+		stints:      stint.NewSQLRepo(db),
+		settlements: handsettlement.NewSQLRepo(db),
+		txns:        newTxnService(db),
 	}
 	if err := seedSystemBots(ctx, db, time.Now().Unix()); err != nil {
 		store.Close()
@@ -123,6 +126,11 @@ func (s *Store) Resources() player_resource.Repo {
 // Stints 返回在座记录仓储。
 func (s *Store) Stints() stint.Repo {
 	return s.stints
+}
+
+// Settlements 返回已落库的单手结算仓储。
+func (s *Store) Settlements() handsettlement.Repo {
+	return s.settlements
 }
 
 // Txn 返回跨表事务服务。

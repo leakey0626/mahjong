@@ -20,6 +20,9 @@ func (a *Actor) startHand(now int64) Error {
 	if a.hasPendingLeave() {
 		return status_code.ActionNotAllowed.ToError("player is leaving")
 	}
+	if a.hasPendingSettlement() {
+		return status_code.ActionNotAllowed.ToError("settlement is being persisted")
+	}
 	handId := a.deps.NewHandId()
 	if err := a.start.Start(a.table, handId, now, a); err != nil {
 		return err

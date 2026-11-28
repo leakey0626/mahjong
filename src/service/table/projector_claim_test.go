@@ -77,7 +77,7 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 	projector := NewProjector(nil, botprofile.New())
 	ctx := context.Background()
 
-	actingView := projector.Project(ctx, table, 100, 1, 1, 1000, false, nil, nil)
+	actingView := projector.Project(ctx, table, 100, 1, 1, 1000, false, nil, nil, nil)
 	if len(actingView.Hand.TurnOptions) != 1 {
 		t.Fatalf("acting viewer turn options = %+v", actingView.Hand.TurnOptions)
 	}
@@ -100,7 +100,7 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		t.Fatalf("playing seat tiles revealed: %+v", actingView.Hand.Players[1].RevealedTiles)
 	}
 
-	otherView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil)
+	otherView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil, nil)
 	if len(otherView.Hand.TurnOptions) != 0 {
 		t.Fatalf("non acting viewer turn options = %+v", otherView.Hand.TurnOptions)
 	}
@@ -124,7 +124,7 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		},
 	}
 
-	claimantView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil)
+	claimantView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil, nil)
 	if claimantView.Hand.ClaimWindow == nil {
 		t.Fatal("claimant window missing")
 	}
@@ -132,14 +132,14 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		claimantView.Hand.ClaimWindow.Options[0].Kind != constant.ClaimKindPong {
 		t.Fatalf("unexpected claimant window: %+v", claimantView.Hand.ClaimWindow)
 	}
-	respondedView := projector.Project(ctx, table, 102, 1, 1, 1000, false, nil, nil)
+	respondedView := projector.Project(ctx, table, 102, 1, 1, 1000, false, nil, nil, nil)
 	if !respondedView.Hand.ClaimWindow.Responded || respondedView.Hand.ClaimWindow.MyResponse != constant.ClaimKindHu {
 		t.Fatalf("responded state missing: %+v", respondedView.Hand.ClaimWindow)
 	}
 	if len(respondedView.Hand.ClaimWindow.Options) != 0 {
 		t.Fatalf("responded viewer still sees options: %+v", respondedView.Hand.ClaimWindow.Options)
 	}
-	bystanderView := projector.Project(ctx, table, 103, 1, 1, 1000, false, nil, nil)
+	bystanderView := projector.Project(ctx, table, 103, 1, 1, 1000, false, nil, nil, nil)
 	if bystanderView.Hand.ClaimWindow == nil || len(bystanderView.Hand.ClaimWindow.Options) != 0 {
 		t.Fatalf("bystander sees options: %+v", bystanderView.Hand.ClaimWindow)
 	}
@@ -156,7 +156,7 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 			{SeatIndex: 3, DeltaCoins: -4},
 		},
 	}
-	endedView := projector.Project(ctx, table, 103, 1, 1, 1000, false, settlement, nil)
+	endedView := projector.Project(ctx, table, 103, 1, 1, 1000, false, settlement, nil, nil)
 	if endedView.Hand.Settlement == nil || len(endedView.Hand.Settlement.Entries) != constant.SeatCount {
 		t.Fatalf("settlement missing from ended view: %+v", endedView.Hand.Settlement)
 	}

@@ -17,10 +17,14 @@ import (
 )
 
 type testPersistence struct {
-	mu      sync.Mutex
-	created []txn.StintCreateParam
-	settled []txn.StintSettleParam
-	ended   []txn.TableEndParam
+	mu       sync.Mutex
+	created  []txn.StintCreateParam
+	attempts []txn.HandSettleParam
+	settled  []txn.HandSettleParam
+	closed   []txn.StintCloseParam
+	ended    []txn.TableCloseParam
+	coins    map[int64]int64
+	failNext int
 }
 
 func (p *testPersistence) createStint(_ context.Context, param txn.StintCreateParam) value.Error {
@@ -35,26 +39,45 @@ func (p *testPersistence) createStint(_ context.Context, param txn.StintCreatePa
 	return nil
 }
 
-func (p *testPersistence) settleStint(_ context.Context, param txn.StintSettleParam) value.Error {
+func (p *testPersistence) settleHand(_ context.Context, param txn.HandSettleParam) (map[int64]int64, value.Error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.attempts = append(p.attempts, param)
+	if p.failNext > 0 {
+		p.failNext--
+		return nil, status_code.InternalError.ToError("settle failure")
+	}
 	p.settled = append(p.settled, param)
+	if p.coins == nil {
+		p.coins = make(map[int64]int64)
+	}
+	balances := make(map[int64]int64, len(param.Entries))
+	for _, entry := range param.Entries {
+		p.coins[entry.UserId] += entry.DeltaCoins
+		balances[entry.UserId] = p.coins[entry.UserId]
+	}
+	return balances, nil
+}
+
+func (p *testPersistence) closeStint(_ context.Context, param txn.StintCloseParam) value.Error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed = append(p.closed, param)
 	return nil
 }
 
-func (p *testPersistence) endTable(_ context.Context, param txn.TableEndParam) value.Error {
+func (p *testPersistence) closeTable(_ context.Context, param txn.TableCloseParam) value.Error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	copied := txn.TableEndParam{Now: param.Now, Stints: make([]*entity.Stint, 0, len(param.Stints))}
-	for _, stint := range param.Stints {
-		if stint == nil {
-			continue
-		}
-		item := *stint
-		copied.Stints = append(copied.Stints, &item)
-	}
+	copied := txn.TableCloseParam{Now: param.Now, StintIds: append([]string(nil), param.StintIds...)}
 	p.ended = append(p.ended, copied)
 	return nil
+}
+
+func (p *testPersistence) failNextSettles(count int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.failNext = count
 }
 
 func (p *testPersistence) createdParams() []txn.StintCreateParam {
@@ -65,18 +88,34 @@ func (p *testPersistence) createdParams() []txn.StintCreateParam {
 	return result
 }
 
-func (p *testPersistence) settledParams() []txn.StintSettleParam {
+func (p *testPersistence) attemptParams() []txn.HandSettleParam {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	result := make([]txn.StintSettleParam, len(p.settled))
+	result := make([]txn.HandSettleParam, len(p.attempts))
+	copy(result, p.attempts)
+	return result
+}
+
+func (p *testPersistence) settledParams() []txn.HandSettleParam {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	result := make([]txn.HandSettleParam, len(p.settled))
 	copy(result, p.settled)
 	return result
 }
 
-func (p *testPersistence) endedParams() []txn.TableEndParam {
+func (p *testPersistence) closedParams() []txn.StintCloseParam {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	result := make([]txn.TableEndParam, len(p.ended))
+	result := make([]txn.StintCloseParam, len(p.closed))
+	copy(result, p.closed)
+	return result
+}
+
+func (p *testPersistence) endedParams() []txn.TableCloseParam {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	result := make([]txn.TableCloseParam, len(p.ended))
 	copy(result, p.ended)
 	return result
 }
@@ -130,8 +169,9 @@ func newTestEnv(t *testing.T) *testEnv {
 			return users, nil
 		},
 		CreateStint: persist.createStint,
-		SettleStint: persist.settleStint,
-		EndTable:    persist.endTable,
+		SettleHand:  persist.settleHand,
+		CloseStint:  persist.closeStint,
+		CloseTable:  persist.closeTable,
 	}
 	return &testEnv{t: t, clock: clock, cfg: cfg, deps: deps, persist: persist}
 }
@@ -186,7 +226,7 @@ func viewActor(t *testing.T, actor *Actor, viewerId int64) *value.TableView {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	view, err := actor.View(ctx, viewerId, 0)
+	view, err := actor.View(ctx, viewerId, 0, false)
 	if err != nil {
 		t.Fatalf("actor view: %v", err)
 	}

@@ -1,0 +1,308 @@
+# 麻将后端 HTTP 协议
+
+面向下一阶段前端开发。前后端只使用 HTTP 短轮询（与 tex 相同），**没有 WebSocket / SSE / 服务端推送**。
+
+## 1. 连接与鉴权
+
+- 后端路由无 `/api` 前缀：`GET /view`、`POST /commands` 等。
+- 前端开发服务器按 tex-fe 的方式把 `/api/*` 同源代理到后端（去掉 `/api` 前缀），浏览器只访问同源，因此后端**未实现 CORS**；若将来前端独立域名部署，需要在网关或后端补 CORS。
+- 注册、登录、健康检查免鉴权；其余端点必须带 token：`Authorization: Bearer <token>` 或 `X-Token: <token>`。token 缺省或失效返回 `10005`（HTTP 401）。
+
+## 2. 统一响应信封
+
+成功与业务失败都返回同一外层结构，`base_resp` 与 tex 对齐：
+
+```json
+{
+  "base_resp": {"code": 0, "message": "success"},
+  "view": {"...": "各端点自己的业务字段"}
+}
+```
+
+失败示例（HTTP 200，业务拒绝）：
+
+```json
+{"base_resp": {"code": 20010, "message": "action not allowed"}}
+```
+
+`GET /healthz` 例外，直接返回 `{"status":"ok"}`（200）或 `{"status":"degraded","message":"MySQL health check is failing"}`（503）。
+
+### HTTP 状态映射
+
+| 业务码 | HTTP 状态 |
+|---|---|
+| 0 成功 | 200 |
+| 10001 参数错误 | 400 |
+| 10002 无权限 | 403 |
+| 10003 请求取消 | 408 |
+| 10004 记录不存在 | 404 |
+| 10005 未登录 | 401 |
+| 10006 已存在 | 409 |
+| 10007 限流 | 429 |
+| 2xxxx 牌桌业务拒绝 | 200 |
+| 99999 内部错误 | 500 |
+
+前端应以 `base_resp.code` 判断业务结果，HTTP 状态仅用于传输层与鉴权处理。
+
+## 3. 错误码
+
+| code | 默认 message | 场景 |
+|---|---|---|
+| 0 | success | 成功 |
+| 10001 | param invalid | 请求体/查询参数不合法 |
+| 10002 | permission denied | userId 与会话不一致、非 host 操作、非法用户 |
+| 10003 | request canceled | 请求在 actor 排队/执行期间被取消或服务已停止 |
+| 10004 | record not found | 记录不存在 |
+| 10005 | unauthorized | token 缺失/失效、账号密码错误 |
+| 10006 | already exists | 已在某桌入座/占位 |
+| 10007 | too many requests | 登录/注册限流 |
+| 20004 | seat not found | 座位不存在或为空 |
+| 20005 | seat occupied | 座位已被占用 |
+| 20006 | player not found | 玩家不在该桌 |
+| 20007 | hand not found | 当前没有进行中的手牌 |
+| 20008 | hand id mismatch | `hand_id` 与当前手牌不一致 |
+| 20009 | not the acting player | 未轮到该玩家行动 |
+| 20010 | action not allowed | 当前阶段不允许该操作；结算落库未完成时禁止开新局 |
+| 20011 | stale sequence | 命令 `seq` 小于已处理序号 |
+| 20012 | entry not allowed | 入座条件不满足（人满、牌桌进行中等） |
+| 20013 | stale view | `view_seq` 落后于当前视图 |
+| 20014 | stale bot version | 机器人版本过期 |
+| 20015 | table not found | 牌桌不存在或已过 60 秒墓碑期 |
+| 20016 | stale claim window | `window_id` 不是当前鸣牌窗口 |
+| 99999 | internal error | 内部错误（含结算落库失败导致收桌失败） |
+
+## 4. 枚举
+
+| 枚举 | 值 |
+|---|---|
+| suit | 1 万、2 条、3 筒 |
+| rank | 1–9 |
+| table.status | 1 waiting、2 running |
+| seat.status | 0 empty、1 active |
+| hand.phase | 1 dingque、2 playing、3 claiming、4 ended |
+| hand 结束原因 | 1 牌墙摸完、2 收桌、3 三家胡 |
+| claim_kind | 1 碰、2 直杠、3 胡、4 过、5 暗杠、6 补杠 |
+| meld.kind | 1 碰、2 明杠、3 暗杠、4 补杠 |
+| 积分项 kind | 1 直杠、2 补杠、3 暗杠、4 点炮胡、5 自摸、6 查大叫、7 查花猪 |
+| 命令 kind | 1 入座、2 离座、3 开手、4 定缺、5 出牌、6 收桌、7 添加机器人、8 移除机器人、9 鸣牌、10 过牌 |
+| 事件 kind | 1 桌创建、2 入座、3 待离开、4 离座、5 收桌、6 host 转移；20 开手、21 发牌（私有）、22 定缺、23 定缺结束、24 摸牌（私有）、25 出牌、26 回合开始、27 手牌结束、28 结算落库完成、29 鸣牌窗口开始、30 鸣牌结果、31 副露形成、32 胡牌 |
+
+## 5. 端点
+
+### GET /healthz
+
+无鉴权。`{"status":"ok"}` HTTP 200；MySQL Ping 失败时 `{"status":"degraded","message":...}` HTTP 503。
+
+### POST /register
+
+请求：`{"nickname":"1-24 个字符","password":"6-64 字节","invite_code":"可选"}`。`mode` 字段保留但忽略。邀请码由服务端启动参数决定，非空时必须匹配。
+
+响应：
+
+```json
+{"base_resp":{...},"user_id":1,"token":"...","view":{...}}
+```
+
+`view` 是登录时的快照视图（若本人已在某桌则返回该桌，否则返回大厅视图）。
+
+### POST /login
+
+请求：`{"nickname":"bob","password":"..."}`；也接受 `account` 作为 `nickname` 的别名（两者同时存在时以 `nickname` 为准）。`mode` 保留但忽略。
+
+响应与注册相同：`{base_resp, user_id, token, view}`。
+
+限流：每 IP 每分钟 60 次；每 IP+账号（小写）每分钟 10 次；注册每 IP 每分钟 20 次。超限返回 `10007`。
+
+### POST /logout
+
+需鉴权。响应只有 `base_resp`。
+
+### POST /tables
+
+需鉴权。请求 `{"bot_count":0..3}`（可省略/空 body）。返回 `{base_resp, view}`，`view` 为新牌桌视图，本人自动坐 0 号位；`bot_count` 只对开启机器人的配置生效。
+
+### GET /tables
+
+需鉴权。返回 `{base_resp, tables:[...]}`，全部牌桌摘要：
+
+```json
+{
+  "table_id": "t1", "status": 2, "phase": 2,
+  "seat_count": 4, "human_count": 2, "bot_count": 2,
+  "wall_remaining": 30, "host_seat": 0, "host_user_id": 7,
+  "created_at": 1700000000
+}
+```
+
+### GET /system-bots
+
+需鉴权。返回系统机器人档案，供开桌/添加机器人选择：
+
+```json
+{"base_resp":{...},"bots":[{"bot_id":1,"user_id":1000000000001,"name":"小满","avatar":"bot-1"}]}
+```
+
+机器人账号不使用 `users` 表，`user_id = 1000000000000 + bot_id`。
+
+### POST /commands
+
+需鉴权。请求：
+
+```json
+{
+  "table_id": "可选，仅 kind=1 必填",
+  "seq": 3,
+  "kind": 5,
+  "seat_index": 2,
+  "hand_id": "h1",
+  "dingque_suit": 1,
+  "tile": {"suit": 1, "rank": 2},
+  "view_seq": 9,
+  "bot_id": 1,
+  "claim_kind": 3,
+  "from_seat": 2,
+  "window_id": "h1-1-1"
+}
+```
+
+按 kind 读取各自字段，其余忽略：
+
+| kind | 名称 | 必填 | 可选/说明 |
+|---|---|---|---|
+| 1 | 入座 | `table_id` | `seat_index`（省略则选第一个空位）；一人只能在一桌 |
+| 2 | 离座 | — | 手内离座转 `pending_leave`，本手结束释放 |
+| 3 | 开手 | — | 仅 host，等待中的牌桌 |
+| 4 | 定缺 | `dingque_suit` | `hand_id` |
+| 5 | 出牌 | `tile` | `hand_id`、`view_seq` |
+| 6 | 收桌 | — | 仅 host；进行中的手会按“收桌”结算 |
+| 7 | 添加机器人 | `bot_id` | 仅 host |
+| 8 | 移除机器人 | `seat_index` | 仅 host |
+| 9 | 鸣牌 | `tile`、`claim_kind` | `hand_id`、`window_id`（响应鸣牌窗口时必填）、`view_seq`、`from_seat`（-1 表示自摸/暗杠/补杠） |
+| 10 | 过牌 | — | `hand_id`、`window_id`、`view_seq` |
+
+自己回合的自摸/暗杠/补杠同样走 kind 9，`window_id` 留空。`claim_kind=4`（过）请使用 kind 10。
+
+响应：
+
+```json
+{"base_resp":{...},"result":{"seq":3,"accepted":true,"table_id":"t1","hand_id":"h1","view":{...}}}
+```
+
+被拒绝的命令若服务端已经产生新视图，`result` 仍会返回且含 `view`；无新视图时 `result` 省略。客户端应始终以 `result.view`（若有）或下一次轮询覆盖本地状态。
+
+### GET /view
+
+需鉴权。查询参数：
+
+| 参数 | 说明 |
+|---|---|
+| `tableId` / `table_id` | 可选；省略时按 token 用户当前所在桌 |
+| `sinceSeq` / `since_seq` | 可选，默认 0；只返回该序号之后的事件 |
+| `snapshot` | 可选，`1`/`true` 表示返回全量状态、`events` 为空 |
+| `userId` | 可选；省略用会话用户，存在但不一致返回 `10002` |
+
+响应 `{base_resp, view}`。
+
+### GET /ledger
+
+需鉴权。可选 `userId`（校验规则同 `/view`）。
+
+```json
+{
+  "base_resp": {...},
+  "resource": 250,
+  "stints": [{
+    "id": "s1", "table_id": "t1", "seat_index": 2,
+    "entry": 0, "exit_resources": -30,
+    "start_time": 1700, "end_time": 0
+  }]
+}
+```
+
+`resource` 是当前金币，每手结算落库后立即变化。`exit_resources` 是这段在座期间的累计净分（每手累加，可为负；stint 未关闭时也实时反映）。
+
+### GET /settlements
+
+需鉴权，仅返回本人。可选 `limit`，默认 20、上限 100；非正整数返回 `10001`。按 `create_time` 倒序。
+
+```json
+{
+  "base_resp": {...},
+  "settlements": [{
+    "hand_id": "h1", "table_id": "t1", "stint_id": "s1",
+    "seat_index": 2, "delta_coins": -30, "end_reason": 1,
+    "won": false, "fan_total": 0, "multiplier": 1, "hua_zhu": false,
+    "create_time": 1700000000
+  }]
+}
+```
+
+## 6. 命令序号与幂等
+
+- 客户端一律用最近一次视图的 `next_command_seq` 作为下一条命令的 `seq`。
+- 相同 `seq` 重放会返回上次结果（幂等）；`seq` 小于已处理值时返回 `20011`；乱序/跳跃同样拒绝。
+- **失败的命令同样消费序号**：被拒绝后必须刷新视图，用新的 `next_command_seq` 重试，不能复用一个旧 seq。
+- 每个用户每桌独立序号；离座后重置，重新入座从 1 开始。
+- `view_seq`：出牌、鸣牌、过牌时校验，低于服务端当前事件序号返回 `20013`，防止基于过期视图操作。
+- `window_id`：鸣牌/过牌必须与当前鸣牌窗口一致，否则返回 `20016`。
+
+## 7. 视图语义
+
+`view` 是**按观察者过滤**的牌桌快照：
+
+| 字段 | 说明 |
+|---|---|
+| `seq` | 当前事件序号；用作下一次 `sinceSeq` |
+| `next_command_seq` | 下一条命令应使用的 `seq` |
+| `server_time` | 服务端 Unix 秒 |
+| `table_id` | 牌桌 ID；大厅视图为空字符串 |
+| `status` / `phase` | 桌状态 / 当前手牌阶段 |
+| `host_seat` / `host_user_id` | 桌主；无主时为 -1 / 0 |
+| `my_seat` | 本人座位；旁观或大厅为 -1 |
+| `seats[4]` | 座位公开信息：`seat_index,user_id,nickname,avatar,is_bot,pending_leave,status,dingque_suit,has_dingque,session_delta` |
+| `hand` | 进行中或刚结束的手牌；等待中为 null |
+| `table_ended` | 牌桌已关闭 |
+| `config` | 建桌时快照的超时配置 |
+| `my_coins` | 本人金币；仅本人且已产生过落库结算时出现（`omitempty`） |
+| `events` | `sinceSeq` 之后、对本人可见的事件（见下） |
+
+- `session_delta`：该座位在本桌的累计净分（含机器人，公开，可负）。
+- `hand.scoreboard`：本手实时分数（尚未落库），与 `session_delta` 的“本桌累计”不同。
+- `hand.settlement`：本手最终结算，含每人 `delta_coins`、番型明细、查叫/查花猪明细。
+- 私有事件（21 发牌、24 摸牌）只发给本人，因此不同观察者的 `events` 不同、序号会出现空洞。
+- `snapshot=1` 或 `sinceSeq >= view.seq` 时 `events` 为空数组。
+
+`hand` 中的可见性规则：
+
+- `turn_options` 只对当前行动者可见。
+- `claim_window` 对所有人可见；`claim_window.options` 只对本人且尚未响应时填充；`responded`/`my_response` 为本人视角。
+- `wins`、`melds`、`is_won`、`scoreboard` 公开；`revealed_tiles` 仅在已胡或本手结束时填充。
+- `my_tiles` / `my_drawn_tile` 只含本人手牌。
+
+### 大厅视图
+
+不在任何牌桌且未指定 `table_id` 时返回大厅视图：`table_id=""`、`seq=0`、`next_command_seq=1`、`my_seat=-1`、4 个空座位、`events=[]`。
+
+### 收桌与最终视图（60 秒墓碑）
+
+- 收桌后，**只带 `userId` 不带 `table_id`** 的轮询返回大厅。
+- 携带**原 `table_id`** 且本人曾在该桌时，在收桌后 60 秒内返回最终视图：保留座位与 `hand.settlement`、`table_ended=true`；`sinceSeq >= view.seq` 时事件为空。
+- 其他用户请求已收桌的 `table_id` 会拿到中性墓碑视图（空座位、`my_seat=-1`、`table_ended=true`）；60 秒后统一返回 `20015`。
+
+## 8. 轮询循环（与 tex-fe 对齐）
+
+1. 登录/注册响应里已带一次 `view`。
+2. 每 650ms 调 `GET /view?userId=<uid>&sinceSeq=<上次 view.seq>`；页面隐藏时降到 2.5s，失败后 1.8s 重试。
+3. 成功则用新视图整体覆盖本地状态，并更新 `sinceSeq`。
+4. 若 `view.seq < sinceSeq`（服务端重启/换桌）或请求持续失败后恢复，用 `sinceSeq=0` 或 `snapshot=1` 全量重建。
+5. 命令：`POST /commands`，`seq = view.next_command_seq`；无论成功失败，随后立即请求一次 `/view`（`result.view` 可作为即时覆盖）。
+6. 收桌：看到 `table_ended=true` 后，用原 `table_id` 再取一次最终视图展示结算，然后切回不带 `table_id` 的大厅轮询。
+
+## 9. 结算与积分
+
+- **每手立即落库**：一手结束后，所有真人玩家的 `delta_coins`（可负）写入 `hand_settlements`，同时累加 `player_resources.coins` 与 `stints.exit_resources`。
+- **机器人不落库**：机器人分数只出现在本桌视图（`seats[].session_delta`、`hand.settlement`）中，不写 `hand_settlements`，也没有 `player_resources` 行。
+- 主键 `(hand_id, user_id)`，重复写入幂等，网络/DB 重试不会重复扣分。
+- 落库失败时：本手展示不受影响，但服务端每 5 秒重试，并在成功前**拒绝开新局**（`20010`，message `settlement is being persisted`）；收桌也会失败封闭（`99999`），绝不丢结算。
+- 事件 27 `HandEnded` 携带结算明细；DB 写入成功后追加事件 28 `HandSettled`（同一结算）。
+- 视图 `my_coins`、`/ledger` 的 `resource` 反映已落库余额；`/settlements` 提供逐手历史。

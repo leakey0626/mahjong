@@ -29,6 +29,7 @@ func (a *Actor) handleTick(ctx context.Context) {
 		return
 	}
 	now := a.deps.Now()
+	a.retryPendingSettlements(ctx, now, false)
 	a.applyTimeouts(ctx, now)
 	a.scanDisconnect(ctx, now)
 	if a.closed {
@@ -156,6 +157,7 @@ func (a *Actor) afterMutation(ctx context.Context, now int64) {
 	if a.closed {
 		return
 	}
+	a.captureSettlement(ctx, now)
 	if current := a.table.Hand; current == nil || current.Phase == constant.HandPhaseEnded {
 		a.botPending = make(map[string]struct{})
 		a.releasePendingLeaves(ctx, now)
@@ -201,7 +203,7 @@ func (a *Actor) refreshAutoStart(now int64) {
 	if a.closed {
 		return
 	}
-	if a.handActive() || !a.table.Full() || a.hasPendingLeave() {
+	if a.handActive() || !a.table.Full() || a.hasPendingLeave() || a.hasPendingSettlement() {
 		a.autoStartAt = 0
 		return
 	}
@@ -214,7 +216,7 @@ func (a *Actor) autoStartIfDue(now int64) bool {
 	if a.closed || a.autoStartAt == 0 || now < a.autoStartAt {
 		return false
 	}
-	if a.handActive() || !a.table.Full() || a.hasPendingLeave() {
+	if a.handActive() || !a.table.Full() || a.hasPendingLeave() || a.hasPendingSettlement() {
 		a.autoStartAt = 0
 		return false
 	}

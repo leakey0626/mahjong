@@ -10,6 +10,7 @@ type Seat struct {
 	PendingLeave bool
 	StintId      string
 	Entry        int64
+	Score        int64
 	LastActiveAt int64
 }
 

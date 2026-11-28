@@ -12,45 +12,50 @@ import (
 
 // Login 处理登录请求。
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
+	resp := &httpapi.LoginResponse{BaseResp: &httpapi.BaseResp{}}
 	ip := h.clientIP(r)
 	if !h.loginIPLimiter.Take(ip) {
-		h.writeError(w, r, status_code.TooManyRequests.ToError("too many login attempts"))
+		h.writeBaseError(w, r, resp, status_code.TooManyRequests.ToError("too many login attempts"))
 		return
 	}
 	var request httpapi.LoginRequest
 	if err := decodeJSON(w, r, &request, false); err != nil {
-		h.writeError(w, r, err)
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
-	accountKey := ip + "|" + strings.ToLower(strings.TrimSpace(request.Account))
+	nickname := strings.TrimSpace(request.Nickname)
+	if nickname == "" {
+		nickname = strings.TrimSpace(request.Account)
+	}
+	accountKey := ip + "|" + strings.ToLower(nickname)
 	if !h.loginAccountLimiter.Take(accountKey) {
-		h.writeError(w, r, status_code.TooManyRequests.ToError("too many login attempts"))
+		h.writeBaseError(w, r, resp, status_code.TooManyRequests.ToError("too many login attempts"))
 		return
 	}
 	if h.login == nil {
-		h.writeError(w, r, status_code.InternalError.ToError("login service is not configured"))
+		h.writeBaseError(w, r, resp, status_code.InternalError.ToError("login service is not configured"))
 		return
 	}
 	result, err := h.login.Login(r.Context(), value.LoginParam{
-		Account:  request.Account,
+		Account:  nickname,
 		Password: request.Password,
 	})
 	if err != nil {
-		h.writeError(w, r, err)
+		h.writeBaseError(w, r, resp, err)
 		return
 	}
-	h.writeSuccess(w, r, httpapi.LoginData{
-		UserId: result.UserId,
-		Token:  result.Token,
-		View:   converter.ToTableView(result.Table),
-	})
+	resp.UserId = result.UserId
+	resp.Token = result.Token
+	resp.View = converter.ToTableView(result.Table)
+	h.writeResponse(w, r, resp)
 }
 
 // Logout 处理登出请求。
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	resp := &httpapi.LogoutResponse{BaseResp: &httpapi.BaseResp{}}
 	info, ok := authFrom(r.Context())
 	if !ok {
-		h.writeError(w, r, status_code.Unauthorized.ToError("missing session"))
+		h.writeBaseError(w, r, resp, status_code.Unauthorized.ToError("missing session"))
 		return
 	}
 	if h.login != nil {
@@ -58,5 +63,5 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	} else if h.sessions != nil {
 		h.sessions.Delete(info.token)
 	}
-	h.writeSuccess(w, r, nil)
+	h.writeResponse(w, r, resp)
 }

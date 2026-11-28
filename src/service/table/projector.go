@@ -34,6 +34,7 @@ func (p *Projector) Project(
 	serverTime int64,
 	closed bool,
 	settlement *value.Settlement,
+	myCoins *int64,
 	events []value.Event,
 ) *value.TableView {
 	users := p.loadViewUsers(ctx, table)
@@ -51,6 +52,7 @@ func (p *Projector) Project(
 			view.IsBot = current.IsBot
 			view.PendingLeave = current.PendingLeave
 			view.Status = constant.SeatStatusActive
+			view.SessionDelta = current.Score
 			view.Nickname, view.Avatar = p.identity(current.UserId, current.IsBot, users)
 			if player := table.Hand.PlayerAt(seat); player != nil && player.UserId == current.UserId && player.HasDingque {
 				view.DingqueSuit = player.DingqueSuit
@@ -81,6 +83,7 @@ func (p *Projector) Project(
 		Hand:           handView,
 		TableEnded:     closed,
 		Config:         table.Config,
+		MyCoins:        myCoins,
 		Events:         p.filterEvents(events, viewerSeat),
 	}
 }

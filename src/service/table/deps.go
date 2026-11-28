@@ -30,8 +30,9 @@ type Deps struct {
 	LoadUsers   func(ctx context.Context, userIds []int64) (map[int64]*entity.User, value.Error)
 
 	CreateStint func(ctx context.Context, param txn.StintCreateParam) value.Error
-	SettleStint func(ctx context.Context, param txn.StintSettleParam) value.Error
-	EndTable    func(ctx context.Context, param txn.TableEndParam) value.Error
+	SettleHand  func(ctx context.Context, param txn.HandSettleParam) (map[int64]int64, value.Error)
+	CloseStint  func(ctx context.Context, param txn.StintCloseParam) value.Error
+	CloseTable  func(ctx context.Context, param txn.TableCloseParam) value.Error
 }
 
 func (d Deps) withDefaults() Deps {
@@ -83,13 +84,18 @@ func (d Deps) withDefaults() Deps {
 			return status_code.InternalError.ToError("persistence is not configured")
 		}
 	}
-	if d.SettleStint == nil {
-		d.SettleStint = func(context.Context, txn.StintSettleParam) value.Error {
+	if d.SettleHand == nil {
+		d.SettleHand = func(context.Context, txn.HandSettleParam) (map[int64]int64, value.Error) {
+			return nil, status_code.InternalError.ToError("persistence is not configured")
+		}
+	}
+	if d.CloseStint == nil {
+		d.CloseStint = func(context.Context, txn.StintCloseParam) value.Error {
 			return status_code.InternalError.ToError("persistence is not configured")
 		}
 	}
-	if d.EndTable == nil {
-		d.EndTable = func(context.Context, txn.TableEndParam) value.Error {
+	if d.CloseTable == nil {
+		d.CloseTable = func(context.Context, txn.TableCloseParam) value.Error {
 			return status_code.InternalError.ToError("persistence is not configured")
 		}
 	}

@@ -24,3 +24,14 @@ type CommandResultDTO struct {
 	HandId   string        `json:"hand_id"`
 	View     *TableViewDTO `json:"view"`
 }
+
+// SubmitCommandResponse 是命令响应；失败但已有新视图时仍填充 result。
+type SubmitCommandResponse struct {
+	BaseResp *BaseResp         `json:"base_resp"`
+	Result   *CommandResultDTO `json:"result,omitempty"`
+}
+
+// GetBaseResp 返回响应信封。
+func (r *SubmitCommandResponse) GetBaseResp() *BaseResp {
+	return r.BaseResp
+}

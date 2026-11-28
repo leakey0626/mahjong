@@ -1,5 +1,16 @@
 package httpapi
 
+// GetViewResponse 是牌桌视图响应。
+type GetViewResponse struct {
+	BaseResp *BaseResp     `json:"base_resp"`
+	View     *TableViewDTO `json:"view,omitempty"`
+}
+
+// GetBaseResp 返回响应信封。
+func (r *GetViewResponse) GetBaseResp() *BaseResp {
+	return r.BaseResp
+}
+
 // TableViewDTO 是发给单个观察者的牌桌视图。
 type TableViewDTO struct {
 	Seq            int64           `json:"seq"`
@@ -15,6 +26,7 @@ type TableViewDTO struct {
 	Hand           *HandViewDTO    `json:"hand"`
 	TableEnded     bool            `json:"table_ended"`
 	Config         *TableConfigDTO `json:"config"`
+	MyCoins        *int64          `json:"my_coins,omitempty"`
 	Events         []EventDTO      `json:"events"`
 }
 
@@ -29,6 +41,7 @@ type SeatViewDTO struct {
 	Status       int64  `json:"status"`
 	DingqueSuit  int64  `json:"dingque_suit"`
 	HasDingque   bool   `json:"has_dingque"`
+	SessionDelta int64  `json:"session_delta"`
 }
 
 // DiscardViewDTO 是一条公开弃牌。

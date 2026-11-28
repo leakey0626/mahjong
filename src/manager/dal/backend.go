@@ -5,6 +5,7 @@ import (
 
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
+	"mahjong/src/manager/dal/repo/handsettlement"
 	"mahjong/src/manager/dal/repo/player_resource"
 	"mahjong/src/manager/dal/repo/stint"
 	"mahjong/src/manager/dal/repo/user"
@@ -27,6 +28,7 @@ type Backend interface {
 	Users() user.Repo
 	Resources() player_resource.Repo
 	Stints() stint.Repo
+	Settlements() handsettlement.Repo
 	Txn() txn.Service
 	Ledger() LedgerReader
 	Health(ctx context.Context) error

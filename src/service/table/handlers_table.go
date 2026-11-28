@@ -180,18 +180,24 @@ func (a *Actor) releaseSeat(ctx context.Context, seatIndex int, now int64) Error
 	if !current.Occupied() {
 		return status_code.SeatNotFound.ToError("seat is empty")
 	}
+	userId := current.UserId
+	isBot := current.IsBot
+	if !isBot && a.table.HumanCount() == 1 {
+		if err := a.closeTable(ctx, now); err != nil {
+			return err
+		}
+		a.table.Seats[seatIndex] = nil
+		delete(a.sequences, userId)
+		delete(a.results, userId)
+		delete(a.pendingSince, seatIndex)
+		return nil
+	}
 	if current.StintId != "" {
-		if err := a.deps.SettleStint(ctx, txn.StintSettleParam{
-			StintId:   current.StintId,
-			ExitCoins: current.Entry,
-			Now:       now,
-		}); err != nil {
+		if err := a.deps.CloseStint(ctx, txn.StintCloseParam{StintId: current.StintId, Now: now}); err != nil {
 			return err
 		}
 	}
 
-	userId := current.UserId
-	isBot := current.IsBot
 	wasHost := a.table.HostSeat == seatIndex
 	a.table.Seats[seatIndex] = nil
 	delete(a.sequences, userId)
@@ -238,34 +244,43 @@ func (a *Actor) transferHost() {
 }
 
 func (a *Actor) closeOpenStints(ctx context.Context, now int64) Error {
-	stints := make([]*entity.Stint, 0, constant.SeatCount)
+	ids := make([]string, 0, constant.SeatCount)
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		current := a.table.Seats[seat]
 		if !current.Occupied() || current.IsBot || current.StintId == "" {
 			continue
 		}
-		stints = append(stints, &entity.Stint{Id: current.StintId, ExitCoins: current.Entry})
+		ids = append(ids, current.StintId)
 	}
-	if len(stints) == 0 {
+	if len(ids) == 0 {
 		return nil
 	}
-	return a.deps.EndTable(ctx, txn.TableEndParam{Stints: stints, Now: now})
+	return a.deps.CloseTable(ctx, txn.TableCloseParam{StintIds: ids, Now: now})
 }
 
 func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 	if a.closed {
 		return status_code.TableNotFound.ToError("table closed")
 	}
-	if err := a.closeOpenStints(ctx, now); err != nil {
-		return err
-	}
 	if current := a.table.Hand; current != nil && current.Phase != constant.HandPhaseEnded {
 		if _, err := a.settle.Settle(a.table, constant.HandEndReasonTableClosed, now, a); err != nil {
 			log.CtxErrorFmt(ctx, "settle table %s on close: %v", a.table.Id, err)
 		}
 	}
+	a.captureSettlement(ctx, now)
+	a.retryPendingSettlements(ctx, now, true)
+	if a.hasPendingSettlement() {
+		return status_code.InternalError.ToError("settlement is not persisted")
+	}
+	if err := a.closeOpenStints(ctx, now); err != nil {
+		return err
+	}
 	a.closed = true
 	a.Emit(constant.EventKindTableEnded, &value.TableEndedEvent{})
+
+	finalCtx, cancel := context.WithTimeout(context.Background(), finalViewTimeout)
+	a.buildFinalViews(finalCtx, now)
+	cancel()
 
 	end := value.TableEndView{
 		TableId:        a.table.Id,
@@ -275,6 +290,7 @@ func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 		Status:         a.table.Status,
 		Phase:          a.handPhase(),
 		TableEnded:     true,
+		Views:          a.finalViews,
 	}
 	if a.callbacks.OnClosed != nil {
 		a.callbacks.OnClosed(a.table.Id, end)

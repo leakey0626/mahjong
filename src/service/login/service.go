@@ -45,14 +45,15 @@ type Ledger struct {
 
 // Deps 是登录服务的外部依赖。
 type Deps struct {
-	Users          UserRepo
-	Sessions       SessionStore
-	Tables         TableViewer
-	InviteCode     string
-	Now            func() int64
-	HashPassword   func(plain string) (string, error)
-	VerifyPassword func(encoded string, plain string) bool
-	LoadLedger     func(ctx context.Context, userId int64) (int64, []*entity.Stint, value.Error)
+	Users           UserRepo
+	Sessions        SessionStore
+	Tables          TableViewer
+	InviteCode      string
+	Now             func() int64
+	HashPassword    func(plain string) (string, error)
+	VerifyPassword  func(encoded string, plain string) bool
+	LoadLedger      func(ctx context.Context, userId int64) (int64, []*entity.Stint, value.Error)
+	LoadSettlements func(ctx context.Context, userId int64, limit int) ([]*entity.HandSettlement, value.Error)
 }
 
 // Service 实现注册、登录、登出与账本查询。
@@ -74,6 +75,11 @@ func New(deps Deps) *Service {
 	if deps.LoadLedger == nil {
 		deps.LoadLedger = func(context.Context, int64) (int64, []*entity.Stint, value.Error) {
 			return 0, nil, status_code.InternalError.ToError("ledger is not configured")
+		}
+	}
+	if deps.LoadSettlements == nil {
+		deps.LoadSettlements = func(context.Context, int64, int) ([]*entity.HandSettlement, value.Error) {
+			return nil, status_code.InternalError.ToError("settlements are not configured")
 		}
 	}
 	return &Service{deps: deps}
@@ -150,6 +156,14 @@ func (s *Service) Ledger(ctx context.Context, userId int64) (*Ledger, value.Erro
 	return &Ledger{Coins: coins, Stints: stints}, nil
 }
 
+// Settlements 返回玩家最近的已落库结算。
+func (s *Service) Settlements(ctx context.Context, userId int64, limit int) ([]*entity.HandSettlement, value.Error) {
+	if userId <= 0 {
+		return nil, status_code.Unauthorized.ToError("invalid user")
+	}
+	return s.deps.LoadSettlements(ctx, userId, limit)
+}
+
 func (s *Service) issue(ctx context.Context, userId int64) (*value.LoginResult, value.Error) {
 	if s.deps.Sessions == nil {
 		return nil, status_code.InternalError.ToError("session storage is not configured")
@@ -160,7 +174,7 @@ func (s *Service) issue(ctx context.Context, userId int64) (*value.LoginResult, 
 	}
 	result := &value.LoginResult{UserId: userId, Token: token}
 	if s.deps.Tables != nil {
-		view, viewErr := s.deps.Tables.View(ctx, value.ViewQueryParam{UserId: userId})
+		view, viewErr := s.deps.Tables.View(ctx, value.ViewQueryParam{UserId: userId, Snapshot: true})
 		if viewErr != nil {
 			log.CtxErrorFmt(ctx, "load login view user=%d: %v", userId, viewErr)
 		} else {

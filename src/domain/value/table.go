@@ -26,6 +26,7 @@ type ViewQueryParam struct {
 	UserId   int64
 	TableId  string
 	SinceSeq int64
+	Snapshot bool
 }
 
 // TableEndView 是牌桌关闭后保留一段时间的墓碑视图。
@@ -37,4 +38,5 @@ type TableEndView struct {
 	Status         constant.TableStatus
 	Phase          constant.HandPhase
 	TableEnded     bool
+	Views          map[int64]*TableView
 }

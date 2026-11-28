@@ -24,6 +24,7 @@ func ToTableView(view *value.TableView) *httpapi.TableViewDTO {
 		Seats:          make([]httpapi.SeatViewDTO, 0, len(view.Seats)),
 		TableEnded:     view.TableEnded,
 		Config:         toTableConfigDTO(view.Config),
+		MyCoins:        view.MyCoins,
 		Events:         make([]httpapi.EventDTO, 0, len(view.Events)),
 	}
 	for _, seat := range view.Seats {
@@ -37,6 +38,7 @@ func ToTableView(view *value.TableView) *httpapi.TableViewDTO {
 			Status:       int64(seat.Status),
 			DingqueSuit:  int64(seat.DingqueSuit),
 			HasDingque:   seat.HasDingque,
+			SessionDelta: seat.SessionDelta,
 		})
 	}
 	if view.Hand != nil {

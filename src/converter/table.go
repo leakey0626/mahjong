@@ -26,22 +26,45 @@ func ToTableSummaryList(summaries []value.TableSummary) []httpapi.TableSummaryDT
 	return result
 }
 
-// ToLedgerData 将金币与在座记录转换为协议账本。
-func ToLedgerData(coins int64, stints []*entity.Stint) httpapi.LedgerData {
-	result := httpapi.LedgerData{Coins: coins, Stints: make([]httpapi.StintDTO, 0, len(stints))}
+// ToLedgerStints 将与在座记录转换为协议账本条目。
+func ToLedgerStints(stints []*entity.Stint) []httpapi.StintDTO {
+	result := make([]httpapi.StintDTO, 0, len(stints))
 	for _, stint := range stints {
 		if stint == nil {
 			continue
 		}
-		result.Stints = append(result.Stints, httpapi.StintDTO{
-			Id:        stint.Id,
-			TableId:   stint.TableId,
-			UserId:    stint.UserId,
-			SeatIndex: stint.SeatIndex,
-			Entry:     stint.Entry,
-			ExitCoins: stint.ExitCoins,
-			StartTime: stint.StartTime,
-			EndTime:   stint.EndTime,
+		result = append(result, httpapi.StintDTO{
+			Id:            stint.Id,
+			TableId:       stint.TableId,
+			SeatIndex:     stint.SeatIndex,
+			Entry:         stint.Entry,
+			ExitResources: stint.ExitCoins,
+			StartTime:     stint.StartTime,
+			EndTime:       stint.EndTime,
+		})
+	}
+	return result
+}
+
+// ToSettlementHistory 将已落库的结算明细转换为协议列表。
+func ToSettlementHistory(rows []*entity.HandSettlement) []httpapi.SettlementHistoryDTO {
+	result := make([]httpapi.SettlementHistoryDTO, 0, len(rows))
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		result = append(result, httpapi.SettlementHistoryDTO{
+			HandId:     row.HandId,
+			TableId:    row.TableId,
+			StintId:    row.StintId,
+			SeatIndex:  row.SeatIndex,
+			DeltaCoins: row.DeltaCoins,
+			EndReason:  int64(row.EndReason),
+			Won:        row.Won,
+			FanTotal:   row.FanTotal,
+			Multiplier: row.Multiplier,
+			HuaZhu:     row.HuaZhu,
+			CreateTime: row.CreateTime,
 		})
 	}
 	return result

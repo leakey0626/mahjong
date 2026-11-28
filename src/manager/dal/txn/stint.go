@@ -7,9 +7,8 @@ type StintCreateParam struct {
 	Stint *entity.Stint
 }
 
-// StintSettleParam 关闭一条在座记录并按差额更新玩家资源。
-type StintSettleParam struct {
-	StintId   string
-	ExitCoins int64
-	Now       int64
+// StintCloseParam 关闭一条在座记录；积分已在每手结算时入账，这里只落 end_time。
+type StintCloseParam struct {
+	StintId string
+	Now     int64
 }

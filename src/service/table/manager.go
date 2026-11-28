@@ -21,7 +21,8 @@ type seatRef struct {
 }
 
 type endedRecord struct {
-	view      value.TableEndView
+	end       value.TableEndView
+	views     map[int64]*value.TableView
 	expiresAt int64
 }
 
@@ -281,26 +282,48 @@ func (m *Manager) View(ctx context.Context, param value.ViewQueryParam) (*value.
 			delete(m.userIndex, param.UserId)
 		}
 		m.mu.Unlock()
-		if ended != nil {
-			return tombstoneView(ended, now), nil
-		}
 		if !explicit {
 			return emptyLobbyView(now), nil
+		}
+		if ended != nil {
+			if final := finalView(ended, param.UserId, param.SinceSeq, param.Snapshot, now); final != nil {
+				return final, nil
+			}
+			return tombstoneView(ended, now), nil
 		}
 		return nil, status_code.TableNotFound.ToError("table not found")
 	}
 	m.mu.Unlock()
 
-	view, err := currentRoom.actor.View(ctx, param.UserId, param.SinceSeq)
+	view, err := currentRoom.actor.View(ctx, param.UserId, param.SinceSeq, param.Snapshot)
 	if err != nil && err.Code() == status_code.TableNotFound {
 		m.mu.Lock()
 		ended := m.ended[tableId]
 		m.mu.Unlock()
+		if !explicit {
+			return emptyLobbyView(m.now()), nil
+		}
 		if ended != nil {
+			if final := finalView(ended, param.UserId, param.SinceSeq, param.Snapshot, m.now()); final != nil {
+				return final, nil
+			}
 			return tombstoneView(ended, m.now()), nil
 		}
 	}
 	return view, err
+}
+
+func finalView(record *endedRecord, userId int64, sinceSeq int64, snapshot bool, now int64) *value.TableView {
+	view := record.views[userId]
+	if view == nil {
+		return nil
+	}
+	copied := *view
+	copied.ServerTime = now
+	if snapshot || sinceSeq >= view.Seq {
+		copied.Events = []value.Event{}
+	}
+	return &copied
 }
 
 // List 返回所有牌桌的只读摘要，按创建时间排序。
@@ -416,7 +439,7 @@ func (m *Manager) onClosed(tableId string, end value.TableEndView) {
 		}
 		now := m.now()
 		m.sweepEndedLocked(now)
-		m.ended[tableId] = &endedRecord{view: end, expiresAt: now + tombstoneTTLSeconds}
+		m.ended[tableId] = &endedRecord{end: end, views: end.Views, expiresAt: now + tombstoneTTLSeconds}
 	}
 	m.mu.Unlock()
 	if currentRoom != nil && currentRoom.cancel != nil {
@@ -478,12 +501,12 @@ func emptyLobbyView(now int64) *value.TableView {
 
 func tombstoneView(record *endedRecord, now int64) *value.TableView {
 	return &value.TableView{
-		Seq:            record.view.Seq,
-		NextCommandSeq: record.view.NextCommandSeq,
+		Seq:            record.end.Seq,
+		NextCommandSeq: record.end.NextCommandSeq,
 		ServerTime:     now,
-		TableId:        record.view.TableId,
-		Status:         record.view.Status,
-		Phase:          record.view.Phase,
+		TableId:        record.end.TableId,
+		Status:         record.end.Status,
+		Phase:          record.end.Phase,
 		HostSeat:       -1,
 		MySeat:         -1,
 		Seats:          emptySeatViews(),

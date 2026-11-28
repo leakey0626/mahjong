@@ -107,7 +107,7 @@ func TestProjectorMasksPrivateEvents(t *testing.T) {
 		},
 	}
 
-	hostView := projector.Project(context.Background(), table, 100, 7, 5, 999, false, nil, events)
+	hostView := projector.Project(context.Background(), table, 100, 7, 5, 999, false, nil, nil, events)
 	if hostView.TableId != table.Id || hostView.Seq != 5 || hostView.NextCommandSeq != 7 || hostView.ServerTime != 999 {
 		t.Fatalf("unexpected header %+v", hostView)
 	}
@@ -171,7 +171,7 @@ func TestProjectorMasksPrivateEvents(t *testing.T) {
 		t.Fatalf("unexpected host events %+v", hostView.Events)
 	}
 
-	observerView := projector.Project(context.Background(), table, 999, 1, 5, 999, false, nil, events)
+	observerView := projector.Project(context.Background(), table, 999, 1, 5, 999, false, nil, nil, events)
 	if observerView.MySeat != -1 {
 		t.Fatalf("expected observer seat -1, got %d", observerView.MySeat)
 	}

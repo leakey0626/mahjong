@@ -62,18 +62,23 @@ func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 	}
 
 	ended := env.persist.endedParams()
-	if len(ended) != 1 || len(ended[0].Stints) != 1 {
-		t.Fatalf("expected one table end with one stint, got %+v", ended)
+	if len(ended) != 1 || len(ended[0].StintIds) != 1 {
+		t.Fatalf("expected one table close with one stint, got %+v", ended)
 	}
 	created := env.persist.createdParams()
 	if len(created) != 2 {
 		t.Fatalf("expected two host stints, got %d", len(created))
 	}
-	if ended[0].Stints[0].Id != created[0].Stint.Id || ended[0].Stints[0].ExitCoins != created[0].Stint.Entry {
-		t.Fatalf("unexpected ended stint %+v", ended[0].Stints[0])
+	if ended[0].StintIds[0] != created[0].Stint.Id {
+		t.Fatalf("unexpected closed stint %+v", ended[0].StintIds[0])
 	}
 
-	tombstone := viewManager(t, manager, 100, firstView.TableId)
+	final := viewManager(t, manager, 100, firstView.TableId)
+	if !final.TableEnded || final.TableId != firstView.TableId || final.MySeat != 0 {
+		t.Fatalf("unexpected final view %+v", final)
+	}
+
+	tombstone := viewManager(t, manager, 200, firstView.TableId)
 	if !tombstone.TableEnded || tombstone.TableId != firstView.TableId || tombstone.MySeat != -1 {
 		t.Fatalf("unexpected tombstone view %+v", tombstone)
 	}
@@ -189,18 +194,15 @@ func TestManagerBotHandAndPendingLeaveClosesTable(t *testing.T) {
 		t.Fatalf("unexpected settlement %+v", settlement)
 	}
 
-	settled := env.persist.settledParams()
-	if len(settled) != 1 {
-		t.Fatalf("expected host stint settled once, got %d", len(settled))
-	}
 	hostStints := env.persist.createdParams()
 	if len(hostStints) != 1 {
 		t.Fatalf("expected one host stint, got %d", len(hostStints))
 	}
-	if settled[0].StintId != hostStints[0].Stint.Id || settled[0].ExitCoins != 0 {
-		t.Fatalf("unexpected settled stint %+v", settled[0])
+	if settled := env.persist.settledParams(); len(settled) != 0 {
+		t.Fatalf("stub rules must not persist settlements, got %+v", settled)
 	}
-	if len(env.persist.endedParams()) != 0 {
-		t.Fatalf("no table end call expected after seat release")
+	ended := env.persist.endedParams()
+	if len(ended) != 1 || len(ended[0].StintIds) != 1 || ended[0].StintIds[0] != hostStints[0].Stint.Id {
+		t.Fatalf("unexpected table close %+v", ended)
 	}
 }

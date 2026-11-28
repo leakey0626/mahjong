@@ -2,7 +2,7 @@
 
 单进程多桌的四川麻将后端。本期实现四川麻将血战到底完整规则：108 张牌墙、定缺、摸打轮转、碰/杠/胡、一炮多响、抢杠、刮风下雨、门前清/断幺九/根、番型与每手结算、荒庄查大叫/查花猪，以及注册登录、开桌入座、stint（在座记录）记账和 3 只系统机器人。
 
-玩家入场都是 0 分，本手分数可正可负；结算只计算并展示，不落库。机器人决策仍是 stub：只机械定缺/出牌，鸣牌窗口一律过牌，自己回合不主动自摸/杠；策略与结算持久化留待下期。
+每手结束后真人的分数立即落库（可正可负），机器人分数只留在内存视图、不写任何系统账户。机器人决策仍是 stub：只机械定缺/出牌，鸣牌窗口一律过牌，自己回合不主动自摸/杠；策略/引擎留待下期。
 
 ## 架构
 
@@ -22,7 +22,7 @@
 - 鸣牌优先级：胡 > 杠 > 碰。杠需要补牌，牌墙为空时不能杠；暗杠不可抢，补杠可被抢杠胡。
 - 刮风下雨即时入账：直杠由放杠者付 2×底分，补杠每个未胡玩家付 1×，暗杠每个未胡玩家付 2×。
 - 荒庄只结算未胡玩家：花猪赔每个非花猪未胡玩家 16×底分且不再参与查大叫；非花猪未听牌者赔每个听牌者其最大可能番；不退税。第 3 家胡牌立即结束，不做查叫；收桌只汇总已发生的杠/胡账本。
-- 底分 1，不封顶；最终结算零和，玩家本手分数可正可负。结算只展示，不写 `player_resources` / `stints`。
+- 底分 1，不封顶；最终结算零和，玩家本手分数可正可负，每手结束后立即落库。
 
 牌型取最大，再加番：
 
@@ -45,6 +45,7 @@
 main.go                    启动参数与信号处理
 mod/server/                模块装配、HTTP 路由、启动对账
 deploy/schema.sql          MySQL 建表
+docs/protocol.md           前后端 HTTP 协议（信封、错误码、命令、轮询、结算）
 src/
   constant/                座位/牌墙/花色/命令与事件枚举
   config/                  data/config.json 加载与默认值
@@ -96,21 +97,23 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 
 ## HTTP 协议
 
-所有响应统一为 `{code, message, data, server_time}`。`code=0` 成功；`10001` 参数错误、`10002` 无权限、`10005` 未登录、`10007` 限流、`99999` 内部错误；`20004` 起为牌桌业务拒绝，HTTP 状态仍为 200（401/429/500 仅用于鉴权、限流、内部错误）。
+前后端交互与 tex 一致：纯 HTTP 短轮询，无 WebSocket。所有响应统一为 `{base_resp:{code,message}, view/result/token/...}`；`code=0` 成功，`10001` 参数错误、`10002` 无权限、`10005` 未登录、`10007` 限流、`99999` 内部错误，`20004` 起为牌桌业务拒绝（HTTP 200）。完整协议、轮询循环与错误码见 [`docs/protocol.md`](docs/protocol.md)。
 
 鉴权：`Authorization: Bearer <token>` 或 `X-Token: <token>`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/healthz` | 健康检查（含 MySQL Ping） |
+| GET | `/healthz` | 健康检查（含 MySQL Ping），直接返回 `{status}` |
 | POST | `/register` | `{nickname,password,invite_code}` → `{user_id,token,view}` |
-| POST | `/login` | `{account,password}` → `{user_id,token,view}` |
+| POST | `/login` | `{nickname,password}`（`account` 为别名）→ `{user_id,token,view}` |
 | POST | `/logout` | 使当前 token 失效 |
 | POST | `/tables` | `{bot_count 0..3}`，开桌并让本人坐 0 号位 |
 | GET | `/tables` | 牌桌摘要列表 |
+| GET | `/system-bots` | 系统机器人档案列表 |
 | POST | `/commands` | 牌桌命令，见下 |
-| GET | `/view?tableId=&sinceSeq=` | 当前/指定牌桌视图与增量事件 |
+| GET | `/view?tableId=&sinceSeq=&snapshot=` | 当前/指定牌桌视图与增量事件 |
 | GET | `/ledger` | 本人金币与 stint 记录 |
+| GET | `/settlements?limit=` | 本人最近结算历史（默认 20、上限 100） |
 
 命令通用字段：`table_id`、`seq`、`kind`，按 kind 追加字段。`kind`：1 入座（`seat_index` 可选）、2 离座、3 开手（host）、4 定缺（`hand_id`,`dingque_suit`）、5 出牌（`hand_id`,`tile{suit,rank}`,`view_seq`）、6 收桌（host）、7 添加机器人（`bot_id`）、8 移除机器人（`seat_index`）、9 鸣牌（`hand_id`,`claim_kind`,`tile`,`window_id`,`view_seq`；`from_seat` 可选）、10 过牌（`hand_id`,`window_id`,`view_seq`）。
 
@@ -118,14 +121,16 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 
 事件 kind：1 `TableCreated`、2 `PlayerSeated`、3 `PlayerPendingLeave`、4 `PlayerLeft`、5 `TableEnded`、6 `HostChanged`；20 `HandStarted`、21 `TilesDealt`（私有）、22 `DingqueChosen`、23 `DingquePhaseEnded`、24 `TileDrawn`（私有）、25 `TileDiscarded`、26 `TurnStarted`、27 `HandEnded`、28 `HandSettled`、29 `ClaimWindowStarted`（`window_id,turn_seq,rob_kong`）、30 `ClaimResolved`（`window_id,from_seat,tile,seat_index,kind,all_pass`）、31 `MeldFormed`（`from_seat`）、32 `HuDeclared`（`self_draw,rob_kong,after_kong,last_tile,fans,fan_total,multiplier`）。私有事件对其他人不可见，事件 seq 允许出现空洞。
 
-视图按观察者过滤：`turn_options` 只对行动者可见，`claim_window.options` 只对本人且尚未响应时可见；`wins`、`melds`、`is_won`、`scoreboard` 公开；`revealed_tiles` 仅在已胡或本手结束时填充。`scoreboard` 是实时分数（`Hand.ScoreLedger` 汇总），`settlement` 是最终结算（含查叫明细 `hua_zhu`/`tings`/`ting_fan_total`/`ting_multiplier` 与 `items` 收支明细）。
+视图按观察者过滤：`turn_options` 只对行动者可见，`claim_window.options` 只对本人且尚未响应时可见；`wins`、`melds`、`is_won`、`scoreboard` 公开；`revealed_tiles` 仅在已胡或本手结束时填充。`scoreboard` 是实时分数（`Hand.ScoreLedger` 汇总），`settlement` 是最终结算（含查叫明细 `hua_zhu`/`tings`/`ting_fan_total`/`ting_multiplier` 与 `items` 收支明细）。座位上的 `session_delta` 是本桌累计净分（含机器人、公开），本人视图的 `my_coins` 是已落库金币。
 
 ## 持久化
 
-- `users`、`player_resources`、`stints`、`system_bots` 四张表，全部 InnoDB/utf8mb4；时间与 ID 为 `BIGINT UNSIGNED`，无 JSON/TINYINT 列。
+- `users`、`player_resources`、`stints`、`hand_settlements`、`system_bots` 五张表，全部 InnoDB/utf8mb4；时间与 ID 为 `BIGINT UNSIGNED`，可负分数用有符号 `BIGINT`，无 JSON/TINYINT 列。
 - 房间、座位、手牌、事件只存在于内存；服务重启后牌桌消失。
-- 手牌结算只计算并展示，不落库；stint 的 `entry` 与 `exit_resources` 仍为 0（金币落库随下期实现）。
-- 启动时把所有 `end_time=0` 的 stint 以 `exit_resources=entry` 中性关闭，崩溃窗口不会造成资源变动。
+- 每手结束后真人结算立即落库：`hand_settlements` 以 `(hand_id,user_id)` 为主键幂等写入 `delta_coins`（可负），同事务累加 `player_resources.coins` 与 `stints.exit_resources`。机器人不写结算行、不建资源行。
+- 落库失败时每 5 秒重试，成功前禁止开新局；收桌在结算未落库时失败封闭，不会丢账。
+- stint 的 `entry` 恒为 0；`exit_resources` 是每手累加的净分，`end_time` 只在离座/收桌/启动对账时关闭。
+- 启动时把所有 `end_time=0` 的 stint 仅关闭 `end_time`，不触碰金币与 `exit_resources`。
 - `GET_LOCK('mahjong-server:<db>')` 保证同一数据库只跑一个进程；**不支持多实例部署**。
 - 会话 token 只存进程内（24h TTL），重启后需重新登录。
 
@@ -136,4 +141,4 @@ go test ./... -count=1
 go test ./... -race -count=1
 ```
 
-测试仅使用标准库 `testing` 与手写 fake，不引入 mock 框架；牌墙、手牌、Actor、Manager、投影、登录与 HTTP 层均为纯内存测试，不依赖 MySQL。MySQL 冒烟测试需先建库并配置 `MAHJONG_MYSQL_DSN`。
+测试仅使用标准库 `testing` 与手写 fake，不引入 mock 框架；牌墙、手牌、Actor、Manager、投影、登录与 HTTP 层均为纯内存测试，不依赖 MySQL。`src/manager/dal/mysqlstore/txn_integration_test.go` 是 opt-in 的 MySQL 集成测试：未设置 `MAHJONG_TEST_MYSQL_DSN` 时跳过。
