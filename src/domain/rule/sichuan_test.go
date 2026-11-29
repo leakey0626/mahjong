@@ -72,7 +72,7 @@ func testTable() *entity.Table {
 	}
 	return &entity.Table{
 		Id:         "table-1",
-		Config:     &entity.TableConfig{ActionTimeoutSeconds: 10},
+		Config:     &entity.TableConfig{},
 		Status:     constant.TableStatusRunning,
 		HostUserId: 100,
 		HostSeat:   0,
@@ -120,6 +120,29 @@ func requireNoOptionKind(t *testing.T, options []*value.ClaimOption, kind consta
 			t.Fatalf("unexpected option kind %d in %+v", kind, options)
 		}
 	}
+}
+
+func TestLastWallDiscardAllowsOnlyHu(t *testing.T) {
+	engine := NewSichuan()
+	tile := testTile(constant.SuitTiao, 2)
+	input := value.ClaimInput{FromSeat: 0, Tile: tile}
+	hand := testHand(map[int]*entity.HandPlayer{
+		0: testPlayer("2t"),
+		1: testPlayer("111234678w2299t"),
+		2: testPlayer("222t1234567899o"),
+	}, []entity.Tile{testTile(constant.SuitWan, 8)})
+
+	requireOptionKind(t, engine.ClaimOptions(testTable(), hand, 1, input), constant.ClaimKindPong)
+	requireOptionKind(t, engine.ClaimOptions(testTable(), hand, 2, input), constant.ClaimKindKong)
+	if _, ok := hand.Wall.Draw(); !ok {
+		t.Fatal("fixture wall has no last tile")
+	}
+	options := engine.ClaimOptions(testTable(), hand, 1, input)
+	requireOptionKind(t, options, constant.ClaimKindHu)
+	requireNoOptionKind(t, options, constant.ClaimKindPong)
+	options = engine.ClaimOptions(testTable(), hand, 2, input)
+	requireNoOptionKind(t, options, constant.ClaimKindPong)
+	requireNoOptionKind(t, options, constant.ClaimKindKong)
 }
 
 func requireFanName(t *testing.T, fans []value.FanItem, name string) {
@@ -546,11 +569,11 @@ func TestClaimOptions(t *testing.T) {
 		requireOptionKind(t, options, constant.ClaimKindPong)
 	})
 
-	t.Run("wall empty disables kong", func(t *testing.T) {
+	t.Run("wall empty disables pong and kong", func(t *testing.T) {
 		player := testPlayer("123w678w555w123t4t")
 		hand := testHand(basePlayers(player), nil)
 		options := engine.ClaimOptions(table, hand, 1, value.ClaimInput{FromSeat: 0, Tile: testTile(constant.SuitWan, 5)})
-		requireOptionKind(t, options, constant.ClaimKindPong)
+		requireNoOptionKind(t, options, constant.ClaimKindPong)
 		requireNoOptionKind(t, options, constant.ClaimKindKong)
 	})
 

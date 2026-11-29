@@ -105,7 +105,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 func seedSystemBots(ctx context.Context, db *sql.DB, now int64) error {
 	for _, bot := range botprofile.Identities() {
 		if _, err := db.ExecContext(ctx,
-			"INSERT IGNORE INTO system_bots (bot_id, name, avatar, version, create_time, modify_time) VALUES (?, ?, ?, 1, ?, ?)",
+			"INSERT INTO system_bots (bot_id, name, avatar, version, create_time, modify_time) VALUES (?, ?, ?, 1, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), avatar = VALUES(avatar), modify_time = VALUES(modify_time)",
 			bot.BotID, bot.Name, bot.Avatar, now, now); err != nil {
 			return fmt.Errorf("seed system bot %d: %w", bot.BotID, err)
 		}

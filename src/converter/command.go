@@ -21,6 +21,17 @@ func ToCommandPayload(request httpapi.CommandRequest) (value.CommandPayload, val
 		return &value.LeaveSeatCommand{}, nil
 	case constant.CommandKindStartHand:
 		return &value.StartHandCommand{}, nil
+	case constant.CommandKindRollDice:
+		return &value.RollDiceCommand{HandId: request.HandId, ViewSeq: request.ViewSeq}, nil
+	case constant.CommandKindExchange:
+		if len(request.Tiles) != constant.ExchangeTileCount {
+			return nil, status_code.ParamInvalid.ToError("exactly three tiles are required")
+		}
+		tiles := make([]value.Tile, 0, len(request.Tiles))
+		for _, tile := range request.Tiles {
+			tiles = append(tiles, toEntityTile(&tile))
+		}
+		return &value.ExchangeCommand{HandId: request.HandId, ViewSeq: request.ViewSeq, Tiles: tiles}, nil
 	case constant.CommandKindDingque:
 		if request.DingqueSuit == nil {
 			return nil, status_code.ParamInvalid.ToError("dingque_suit is required")

@@ -45,10 +45,11 @@ func (a *ActionService) Dingque(table *entity.Table, seat int, suit constant.Sui
 		At:     now,
 	})
 	emit.Emit(constant.EventKindDingqueChosen, &value.DingqueChosenEvent{
-		HandId:    current.Id,
-		SeatIndex: seat,
-		Suit:      suit,
-		Forced:    forced,
+		HandId:      current.Id,
+		SeatIndex:   seat,
+		OwnerUserId: player.UserId,
+		Suit:        suit,
+		Forced:      forced,
 	})
 
 	if current.DingquePending() {
@@ -92,7 +93,7 @@ func (a *ActionService) Discard(table *entity.Table, seat int, tile entity.Tile,
 	afterKong := current.AfterKongSeat == seat
 	player.Tiles = remaining
 	player.LastDrawn = nil
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	current.AfterKongSeat = -1
 
 	discard := entity.Discard{
@@ -174,6 +175,9 @@ func (a *ActionService) ActionTimeout(table *entity.Table, now int64, emit Emitt
 	case constant.HandPhaseClaiming:
 		return a.ClaimTimeout(table, now, emit)
 	case constant.HandPhasePlaying:
+		if current.TurnOptionsDeadline > 0 && now >= current.TurnOptionsDeadline {
+			current.ClearTurnOptions()
+		}
 		if now < current.Deadline {
 			return nil
 		}
@@ -201,18 +205,27 @@ func (a *ActionService) requirePhasePlayer(table *entity.Table, seat int, phase 
 func (a *ActionService) finishDingque(table *entity.Table, current *entity.Hand, now int64, emit Emitter) Error {
 	current.Phase = constant.HandPhasePlaying
 	current.DingqueDeadline = 0
+	var suits [constant.SeatCount]constant.Suit
+	for seat := range suits {
+		suits[seat] = value.ProjectDingqueSuit(current, seat, -1)
+	}
 	emit.Emit(constant.EventKindDingquePhaseEnded, &value.DingquePhaseEndedEvent{
 		HandId:        current.Id,
 		WallRemaining: current.Wall.Remaining(),
+		Suits:         suits,
 	})
+
+	dealer := current.PlayerAt(current.DealerSeat)
+	if dealer == nil {
+		return status_code.InternalError.ToError("dealer seat missing")
+	}
+	if len(dealer.Tiles) == constant.HandSize+1 {
+		return a.beginTurn(table, current, current.DealerSeat, false, now, emit)
+	}
 
 	tile, ok := current.Wall.Draw()
 	if !ok {
 		return status_code.InternalError.ToError("wall exhausted before dealer draw")
-	}
-	dealer := current.PlayerAt(current.DealerSeat)
-	if dealer == nil {
-		return status_code.InternalError.ToError("dealer seat missing")
 	}
 	dealer.Tiles = append(dealer.Tiles, tile)
 	entity.SortTiles(dealer.Tiles)
@@ -221,6 +234,7 @@ func (a *ActionService) finishDingque(table *entity.Table, current *entity.Hand,
 	emit.Emit(constant.EventKindTileDrawn, &value.TileDrawnEvent{
 		HandId:        current.Id,
 		SeatIndex:     current.DealerSeat,
+		OwnerUserId:   dealer.UserId,
 		Tile:          tile,
 		WallRemaining: current.Wall.Remaining(),
 	})
@@ -247,6 +261,7 @@ func (a *ActionService) advanceTurn(table *entity.Table, current *entity.Hand, f
 	emit.Emit(constant.EventKindTileDrawn, &value.TileDrawnEvent{
 		HandId:        current.Id,
 		SeatIndex:     next,
+		OwnerUserId:   player.UserId,
 		Tile:          tile,
 		WallRemaining: current.Wall.Remaining(),
 	})
@@ -266,8 +281,12 @@ func (a *ActionService) beginTurn(table *entity.Table, current *entity.Hand, sea
 	} else {
 		current.AfterKongSeat = -1
 	}
-	current.Deadline = deadlineAfter(now, table.Config.ActionTimeoutSeconds)
+	current.Deadline = deadlineAfter(now, constant.DiscardTimeoutSeconds)
+	current.ClearTurnOptions()
 	current.TurnOptions = optionValues(a.rules.TurnOptions(table, current, seat))
+	if len(current.TurnOptions) > 0 {
+		current.TurnOptionsDeadline = deadlineAfter(now, constant.ClaimTimeoutSeconds)
+	}
 	emit.Emit(constant.EventKindTurnStarted, &value.TurnStartedEvent{
 		HandId:        current.Id,
 		SeatIndex:     seat,
@@ -279,7 +298,7 @@ func (a *ActionService) beginTurn(table *entity.Table, current *entity.Hand, sea
 }
 
 func (a *ActionService) drawReplacement(table *entity.Table, current *entity.Hand, seat int, now int64, emit Emitter) Error {
-	tile, ok := current.Wall.Draw()
+	tile, ok := current.Wall.DrawReplacement()
 	if !ok {
 		return status_code.InternalError.ToError("wall exhausted before kong replacement draw")
 	}
@@ -294,6 +313,7 @@ func (a *ActionService) drawReplacement(table *entity.Table, current *entity.Han
 	emit.Emit(constant.EventKindTileDrawn, &value.TileDrawnEvent{
 		HandId:        current.Id,
 		SeatIndex:     seat,
+		OwnerUserId:   player.UserId,
 		Tile:          tile,
 		WallRemaining: current.Wall.Remaining(),
 	})

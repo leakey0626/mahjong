@@ -77,6 +77,11 @@ func specHands(t *testing.T, specs ...string) [constant.SeatCount][]entity.Tile 
 
 func riggedWall(t *testing.T, hands [constant.SeatCount][]entity.Tile, dealerDraw entity.Tile, upcoming ...entity.Tile) *entity.Wall {
 	t.Helper()
+	return riggedWallWithTail(t, hands, dealerDraw, nil, upcoming...)
+}
+
+func riggedWallWithTail(t *testing.T, hands [constant.SeatCount][]entity.Tile, dealerDraw entity.Tile, tail []entity.Tile, upcoming ...entity.Tile) *entity.Wall {
+	t.Helper()
 	pool := entity.NewWall().Tiles
 	counts := make(map[entity.Tile]int, len(pool))
 	for _, current := range pool {
@@ -102,14 +107,21 @@ func riggedWall(t *testing.T, hands [constant.SeatCount][]entity.Tile, dealerDra
 		if len(hands[seat]) != constant.HandSize {
 			t.Fatalf("seat %d has %d tiles, want %d", seat, len(hands[seat]), constant.HandSize)
 		}
-		for round, current := range hands[seat] {
-			place(round*constant.SeatCount+seat, current)
+		for index, current := range hands[seat] {
+			position := (index/4*constant.SeatCount+seat)*4 + index%4
+			if index == constant.HandSize-1 {
+				position = index*constant.SeatCount + seat
+			}
+			place(position, current)
 		}
 	}
 	dealCount := constant.HandSize * constant.SeatCount
 	place(dealCount, dealerDraw)
 	for offset, current := range upcoming {
 		place(dealCount+1+offset, current)
+	}
+	for offset, current := range tail {
+		place(len(positions)-1-offset, current)
 	}
 	leftovers := make([]entity.Tile, 0, len(pool))
 	for _, current := range pool {
@@ -253,7 +265,7 @@ func TestSichuanDiscardClaimWindowAndPong(t *testing.T) {
 	if window.TurnSeq != 1 || window.RobKong || window.AfterKong {
 		t.Fatalf("unexpected window flags: %+v", window)
 	}
-	if window.Deadline != testNow+10 || current.Deadline != window.Deadline {
+	if window.Deadline != testNow+constant.ClaimTimeoutSeconds || current.Deadline != window.Deadline {
 		t.Fatalf("deadline mismatch: window=%d hand=%d", window.Deadline, current.Deadline)
 	}
 	if current.ActingSeat != -1 || len(window.Responses) != 0 {
@@ -564,7 +576,12 @@ func TestSichuanSelfDrawWin(t *testing.T) {
 }
 
 func TestSichuanConcealedKong(t *testing.T) {
-	f := newSichuanFixture(t, specHands(t, concealedHand, tongHandA, tongHandB, openHandC), tile(constant.SuitTiao, 6), tile(constant.SuitTiao, 7))
+	replacement := tile(constant.SuitTiao, 7)
+	front := tile(constant.SuitTiao, 8)
+	wall := riggedWallWithTail(t, specHands(t, concealedHand, tongHandA, tongHandB, openHandC), tile(constant.SuitTiao, 6), []entity.Tile{replacement}, front)
+	f := newFixtureWithRules(t, rule.NewSichuan(), func() (*entity.Wall, svchand.Error) { return wall, nil })
+	f.startHand(t, "hand-1", testNow)
+	f.dingqueAll(t, testNow, constant.SuitTong)
 	current := f.table.Hand
 
 	requireClaimOption(t, current.TurnOptions, constant.ClaimKindConcealedKong, tile(constant.SuitWan, 1))
@@ -592,8 +609,15 @@ func TestSichuanConcealedKong(t *testing.T) {
 			t.Fatalf("unexpected transfer: %+v", transfer)
 		}
 	}
-	huOption := requireClaimOption(t, current.TurnOptions, constant.ClaimKindHu, tile(constant.SuitTiao, 7))
+	huOption := requireClaimOption(t, current.TurnOptions, constant.ClaimKindHu, replacement)
 	requireFan(t, huOption.Fans, "杠上花")
+	assertConservation(t, f.table)
+
+	requireNoError(t, f.actions.Claim(f.table, 0, "", constant.ClaimKindHu, replacement, testNow, f.rec))
+	drawn := current.Players[1].LastDrawn
+	if drawn == nil || !drawn.Equal(front) {
+		t.Fatalf("ordinary draw after kong = %v, want front tile %v", drawn, front)
+	}
 	assertConservation(t, f.table)
 }
 
@@ -717,7 +741,7 @@ func TestSichuanRobKong(t *testing.T) {
 	assertConservation(t, f.table)
 }
 
-func TestSichuanEmptyWallPongThenSettle(t *testing.T) {
+func TestSichuanEmptyWallDiscardSettlesWithoutPong(t *testing.T) {
 	wall := riggedWall(t, specHands(t, pongDealerHand, pongHand, tongHandA, tongHandB), tile(constant.SuitTiao, 9))
 	f := newFixtureWithRules(t, rule.NewSichuan(), func() (*entity.Wall, svchand.Error) {
 		return wall, nil
@@ -728,18 +752,9 @@ func TestSichuanEmptyWallPongThenSettle(t *testing.T) {
 	current.Wall = &entity.Wall{Tiles: []entity.Tile{}}
 
 	requireNoError(t, f.actions.Discard(f.table, 0, tile(constant.SuitWan, 5), false, testNow, f.rec))
-	window := current.ClaimWindow
-	if window == nil {
-		t.Fatal("last discard should still open a claim window")
+	if current.ClaimWindow != nil || len(current.Players[1].Melds) != 0 {
+		t.Fatal("last discard offered a Pong after the wall ran out")
 	}
-	requireSeats(t, window.Eligible, 1)
-	requireNoError(t, f.actions.Claim(f.table, 1, window.Id, constant.ClaimKindPong, tile(constant.SuitWan, 5), testNow+1, f.rec))
-	if current.Phase != constant.HandPhasePlaying || current.ActingSeat != 1 {
-		t.Fatalf("after last discard pong phase=%d acting=%d", current.Phase, current.ActingSeat)
-	}
-
-	requireNoError(t, f.actions.AutoDiscard(f.table, 1, testNow+2, f.rec))
-	passAllClaiming(t, f, testNow+3)
 	if current.Phase != constant.HandPhaseEnded || current.EndReason != constant.HandEndReasonWallEmpty {
 		t.Fatalf("phase=%d reason=%d, want ended/wallEmpty", current.Phase, current.EndReason)
 	}

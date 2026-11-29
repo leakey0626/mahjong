@@ -6,33 +6,6 @@ import (
 	"mahjong/src/kit/status_code"
 )
 
-func (a *Actor) handleStartHand(userId int64, now int64) Error {
-	if err := a.requireHost(userId); err != nil {
-		return err
-	}
-	return a.startHand(now)
-}
-
-func (a *Actor) startHand(now int64) Error {
-	if a.table.Hand != nil && a.table.Hand.Phase != constant.HandPhaseEnded {
-		return status_code.ActionNotAllowed.ToError("hand already in progress")
-	}
-	if a.hasPendingLeave() {
-		return status_code.ActionNotAllowed.ToError("player is leaving")
-	}
-	if a.hasPendingSettlement() {
-		return status_code.ActionNotAllowed.ToError("settlement is being persisted")
-	}
-	handId := a.deps.NewHandId()
-	if err := a.start.Start(a.table, handId, now, a); err != nil {
-		return err
-	}
-	a.autoStartAt = 0
-	a.botPending = make(map[string]struct{})
-	a.pendingSince = make(map[int]int64)
-	return nil
-}
-
 func (a *Actor) handleDingque(userId int64, payload *value.DingqueCommand, now int64) Error {
 	seatIndex, _, err := a.seatedSeat(userId)
 	if err != nil {
@@ -110,6 +83,9 @@ func (a *Actor) handlePass(userId int64, payload *value.PassCommand, now int64) 
 	}
 	if payload.ViewSeq < a.stateSeq || payload.ViewSeq > a.bus.Seq() {
 		return status_code.StaleView.ToError("stale view sequence")
+	}
+	if current.Phase == constant.HandPhasePlaying && payload.WindowId == "" {
+		return a.actions.Pass(a.table, seatIndex, "", now, a)
 	}
 	if current.Phase != constant.HandPhaseClaiming || current.ClaimWindow == nil {
 		return status_code.ActionNotAllowed.ToError("no claim window")

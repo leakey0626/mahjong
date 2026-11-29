@@ -1,6 +1,7 @@
 package table
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -91,8 +92,12 @@ func claimRiggedWall(t *testing.T, hands [constant.SeatCount][]entity.Tile, deal
 		if len(hands[seat]) != constant.HandSize {
 			t.Fatalf("seat %d has %d tiles, want %d", seat, len(hands[seat]), constant.HandSize)
 		}
-		for round, current := range hands[seat] {
-			place(round*constant.SeatCount+seat, current)
+		for index, current := range hands[seat] {
+			position := (index/4*constant.SeatCount+seat)*4 + index%4
+			if index == constant.HandSize-1 {
+				position = index*constant.SeatCount + seat
+			}
+			place(position, current)
 		}
 	}
 	dealCount := constant.HandSize * constant.SeatCount
@@ -135,11 +140,10 @@ func newSichuanClaimEnv(t *testing.T, wall *entity.Wall) *testEnv {
 func startHumanClaimHand(t *testing.T, actor *Actor) *value.TableView {
 	t.Helper()
 	for _, userId := range []int64{101, 102, 103} {
-		_, err := submitActor(t, actor, userId, 1, &value.JoinSeatCommand{})
-		requireNoError(t, err)
+		requireNoError(t, actor.handleJoinSeat(context.Background(), userId, nil, actor.deps.Now()))
 	}
-	_, err := submitActor(t, actor, 100, 1, &value.StartHandCommand{})
-	requireNoError(t, err)
+	startLegacyActorHand(t, actor)
+	startActor(t, actor)
 	handId := viewActor(t, actor, 100).Hand.HandId
 	for _, userId := range []int64{100, 101, 102, 103} {
 		_, err := submitActor(t, actor, userId, 2, &value.DingqueCommand{HandId: handId, Suit: constant.SuitTong})
@@ -154,10 +158,10 @@ func startHumanClaimHand(t *testing.T, actor *Actor) *value.TableView {
 
 func startBotClaimHand(t *testing.T, actor *Actor) *value.TableView {
 	t.Helper()
-	_, err := submitActor(t, actor, 100, 1, &value.StartHandCommand{})
-	requireNoError(t, err)
+	startLegacyActorHand(t, actor)
+	startActor(t, actor)
 	handId := viewActor(t, actor, 100).Hand.HandId
-	_, err = submitActor(t, actor, 100, 2, &value.DingqueCommand{HandId: handId, Suit: constant.SuitTong})
+	_, err := submitActor(t, actor, 100, 2, &value.DingqueCommand{HandId: handId, Suit: constant.SuitTong})
 	requireNoError(t, err)
 	var view *value.TableView
 	waitUntil(t, 2*time.Second, "dealer turn", func() bool {
@@ -195,7 +199,6 @@ func TestActorClaimWindowPongAndProjection(t *testing.T) {
 	wall := claimRiggedWall(t, claimHands(t, claimPongDealerHand, claimPongSeatHand, claimTongHandA, claimTongHandB), claimTile(constant.SuitTiao, 9), claimTile(constant.SuitTiao, 9))
 	env := newSichuanClaimEnv(t, wall)
 	actor, _ := env.newActor(100, 0)
-	startActor(t, actor)
 	dealerView := startHumanClaimHand(t, actor)
 	handId := dealerView.Hand.HandId
 
@@ -277,7 +280,6 @@ func TestActorSelfDrawClaimAndProjection(t *testing.T) {
 	wall := claimRiggedWall(t, claimHands(t, claimSelfDrawHand, claimPongSeatHand, claimTongHandA, claimTongHandB), claimTile(constant.SuitTiao, 5), claimTile(constant.SuitTiao, 4))
 	env := newSichuanClaimEnv(t, wall)
 	actor, _ := env.newActor(100, 0)
-	startActor(t, actor)
 	dealerView := startHumanClaimHand(t, actor)
 	handId := dealerView.Hand.HandId
 
@@ -305,26 +307,27 @@ func TestActorSelfDrawClaimAndProjection(t *testing.T) {
 	if len(claim.View.Hand.TurnOptions) != 0 {
 		t.Fatalf("winner still sees turn options: %+v", claim.View.Hand.TurnOptions)
 	}
-	wantBoard := []int64{12, -4, -4, -4}
 	if len(claim.View.Hand.Scoreboard) != constant.SeatCount {
 		t.Fatalf("scoreboard size = %d", len(claim.View.Hand.Scoreboard))
 	}
-	for seat, want := range wantBoard {
-		if claim.View.Hand.Scoreboard[seat].Delta != want {
-			t.Fatalf("scoreboard[%d] = %d, want %d", seat, claim.View.Hand.Scoreboard[seat].Delta, want)
+	for seat, score := range claim.View.Hand.Scoreboard {
+		if score.Delta != 0 {
+			t.Fatalf("scoreboard[%d] exposes ongoing win points: %d", seat, score.Delta)
 		}
 	}
 	winner := claim.View.Hand.Players[0]
-	if !winner.IsWon || len(winner.RevealedTiles) != constant.HandSize+1 {
-		t.Fatalf("winner not revealed: %+v", winner)
+	if !winner.IsWon || len(winner.RevealedTiles) != 0 || len(claim.View.Hand.MyTiles) != constant.HandSize+1 ||
+		claim.View.Hand.Wins[0].Multiplier != 4 {
+		t.Fatalf("incorrectly projected winner: player=%+v private hand=%v", winner, claim.View.Hand.MyTiles)
 	}
 	if len(claim.View.Hand.Players[1].RevealedTiles) != 0 {
 		t.Fatalf("loser hand revealed: %+v", claim.View.Hand.Players[1])
 	}
 
 	otherAfter := viewActor(t, actor, 101)
-	if len(otherAfter.Hand.Players[0].RevealedTiles) != constant.HandSize+1 || !otherAfter.Hand.Players[0].IsWon {
-		t.Fatalf("winner not revealed to others: %+v", otherAfter.Hand.Players[0])
+	if len(otherAfter.Hand.Players[0].RevealedTiles) != 0 || !otherAfter.Hand.Players[0].IsWon ||
+		otherAfter.Hand.Wins[0].Tile != claimTile(constant.SuitTiao, 5) || otherAfter.Hand.Wins[0].Multiplier != 0 {
+		t.Fatalf("incorrectly projected opponent winner: player=%+v wins=%+v", otherAfter.Hand.Players[0], otherAfter.Hand.Wins)
 	}
 	if otherAfter.Hand.ActingSeat != 1 {
 		t.Fatalf("acting seat = %d, want 1", otherAfter.Hand.ActingSeat)
@@ -335,7 +338,6 @@ func TestActorClaimTimeout(t *testing.T) {
 	wall := claimRiggedWall(t, claimHands(t, claimPongDealerHand, claimPongSeatHand, claimTongHandA, claimTongHandB), claimTile(constant.SuitTiao, 9), claimTile(constant.SuitTiao, 9))
 	env := newSichuanClaimEnv(t, wall)
 	actor, _ := env.newActor(100, 0)
-	startActor(t, actor)
 	dealerView := startHumanClaimHand(t, actor)
 	handId := dealerView.Hand.HandId
 
@@ -345,7 +347,7 @@ func TestActorClaimTimeout(t *testing.T) {
 		ViewSeq: dealerView.Seq,
 	})
 	requireNoError(t, err)
-	env.clock.Add(20)
+	env.clock.Add(constant.ClaimTimeoutSeconds)
 
 	var view *value.TableView
 	waitUntil(t, 2*time.Second, "claim timeout", func() bool {
@@ -365,7 +367,6 @@ func TestActorBotAutoPassesClaimWindow(t *testing.T) {
 	wall := claimRiggedWall(t, claimHands(t, claimPongDealerHand, claimPongSeatHand, claimTongHandA, claimTongHandB), claimTile(constant.SuitTiao, 9), claimTile(constant.SuitTiao, 9))
 	env := newSichuanClaimEnv(t, wall)
 	actor, _ := env.newActor(100, 3)
-	startActor(t, actor)
 	dealerView := startBotClaimHand(t, actor)
 	handId := dealerView.Hand.HandId
 

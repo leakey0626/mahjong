@@ -32,12 +32,22 @@ func (a *ActionService) Claim(table *entity.Table, seat int, windowId string, cl
 	}
 }
 
-// Pass 在鸣牌窗口中过牌。
+// Pass 跳过鸣牌窗口，或放弃本回合的自摸和杠选项。
 func (a *ActionService) Pass(table *entity.Table, seat int, windowId string, now int64, emit Emitter) Error {
 	if table == nil || table.Hand == nil {
 		return status_code.HandNotFound.ToError("no active hand")
 	}
 	current := table.Hand
+	if current.Phase == constant.HandPhasePlaying && windowId == "" {
+		if current.ActingSeat != seat {
+			return status_code.NotActingPlayer.ToError("seat is not acting")
+		}
+		if now >= current.TurnOptionsDeadline || len(current.TurnOptions) == 0 {
+			return status_code.ActionNotAllowed.ToError("no active turn options")
+		}
+		current.ClearTurnOptions()
+		return nil
+	}
 	if current.Phase != constant.HandPhaseClaiming || current.ClaimWindow == nil {
 		return status_code.ActionNotAllowed.ToError("no claim window")
 	}
@@ -92,6 +102,11 @@ func (a *ActionService) ClaimTimeout(table *entity.Table, now int64, emit Emitte
 
 // AutoPassInactive 为机器人与待离开座位自动过牌；全部到齐时结算窗口。
 func (a *ActionService) AutoPassInactive(table *entity.Table, now int64, emit Emitter) Error {
+	return a.AutoPassInactiveSeats(table, now, emit, true)
+}
+
+// AutoPassInactiveSeats 自动过牌；includeBots 为 false 时只处理待离开座位，机器人留给调用方决策。
+func (a *ActionService) AutoPassInactiveSeats(table *entity.Table, now int64, emit Emitter, includeBots bool) Error {
 	if table == nil || table.Hand == nil {
 		return nil
 	}
@@ -105,7 +120,7 @@ func (a *ActionService) AutoPassInactive(table *entity.Table, now int64, emit Em
 		if _, responded := window.Responses[seat]; responded {
 			continue
 		}
-		if !inactiveSeat(table, seat) {
+		if !inactiveSeat(table, seat, includeBots) {
 			continue
 		}
 		window.Responses[seat] = entity.ClaimResponse{Seat: seat, Kind: constant.ClaimKindPass, Tile: window.Tile}
@@ -159,8 +174,8 @@ func (a *ActionService) claimSelfOption(table *entity.Table, current *entity.Han
 	if current.ActingSeat != seat {
 		return status_code.NotActingPlayer.ToError("seat is not acting")
 	}
-	if now >= current.Deadline {
-		return status_code.ActionNotAllowed.ToError("action deadline passed")
+	if now >= current.TurnOptionsDeadline {
+		return status_code.ActionNotAllowed.ToError("turn options deadline passed")
 	}
 	player := current.PlayerAt(seat)
 	if player == nil {
@@ -232,7 +247,7 @@ func (a *ActionService) openClaimWindow(table *entity.Table, current *entity.Han
 		TurnSeq:   current.TurnSeq,
 		AfterKong: afterKong,
 		RobKong:   robKong,
-		Deadline:  deadlineAfter(now, table.Config.ActionTimeoutSeconds),
+		Deadline:  deadlineAfter(now, constant.ClaimTimeoutSeconds),
 		Eligible:  eligible,
 		Options:   options,
 		Responses: make(map[int]entity.ClaimResponse),
@@ -241,7 +256,7 @@ func (a *ActionService) openClaimWindow(table *entity.Table, current *entity.Han
 	current.Phase = constant.HandPhaseClaiming
 	current.ActingSeat = -1
 	current.Deadline = window.Deadline
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	emit.Emit(constant.EventKindClaimWindowStarted, &value.ClaimWindowStartedEvent{
 		HandId:   current.Id,
 		WindowId: window.Id,
@@ -283,7 +298,7 @@ func (a *ActionService) resolveClaims(table *entity.Table, current *entity.Hand,
 
 	current.ClaimWindow = nil
 	current.Deadline = 0
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	current.Phase = constant.HandPhasePlaying
 
 	if len(huSeats) > 0 {
@@ -477,7 +492,7 @@ func (a *ActionService) selfDrawWin(table *entity.Table, current *entity.Hand, s
 			Kind:     constant.ScoreKindHu,
 		})
 	}
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	current.Deadline = 0
 	current.ActingSeat = -1
 	current.AfterKongSeat = -1
@@ -518,7 +533,7 @@ func (a *ActionService) selfConcealedKong(table *entity.Table, current *entity.H
 		FromSeat: -1,
 	}
 	player.Melds = append(player.Melds, meld)
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	for _, transfer := range a.rules.KongTransfers(table, current, seat, constant.MeldKindKongConcealed, -1) {
 		current.ScoreLedger = append(current.ScoreLedger, transfer)
 	}
@@ -542,7 +557,7 @@ func (a *ActionService) selfAddedKong(table *entity.Table, current *entity.Hand,
 	}
 	input := value.ClaimInput{FromSeat: seat, Tile: tile, RobKong: true}
 	options, eligible := a.collectClaimOptions(table, current, seat, input)
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	if len(eligible) == 0 {
 		return a.completeAddedKong(table, current, seat, tile, now, emit)
 	}
@@ -569,7 +584,7 @@ func (a *ActionService) completeAddedKong(table *entity.Table, current *entity.H
 	current.ClaimWindow = nil
 	current.Phase = constant.HandPhasePlaying
 	current.Deadline = 0
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	for _, transfer := range a.rules.KongTransfers(table, current, seat, constant.MeldKindKongAdded, -1) {
 		current.ScoreLedger = append(current.ScoreLedger, transfer)
 	}
@@ -610,12 +625,15 @@ func optionExists(options []entity.ClaimOption, kind constant.ClaimKind, tile en
 	return false
 }
 
-func inactiveSeat(table *entity.Table, seat int) bool {
+func inactiveSeat(table *entity.Table, seat int, includeBots bool) bool {
 	current := table.SeatAt(seat)
 	if current == nil {
 		return false
 	}
-	return current.IsBot || current.PendingLeave
+	if current.PendingLeave {
+		return true
+	}
+	return includeBots && current.IsBot
 }
 
 func countTileInTiles(tiles []entity.Tile, target entity.Tile) int {

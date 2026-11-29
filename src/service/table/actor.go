@@ -57,9 +57,10 @@ type Actor struct {
 	internals chan internalEvent
 	done      chan struct{}
 	stopOnce  sync.Once
+	runCtx    context.Context
 
 	closed             bool
-	autoStartAt        int64
+	exchangeViewSeq    int64
 	lastDisconnectScan int64
 	botPending         map[string]struct{}
 	pendingSince       map[int]int64
@@ -161,7 +162,6 @@ func (a *Actor) Bootstrap(ctx context.Context, hostUserId int64, botCount int) (
 			IsBot:     true,
 		})
 	}
-	a.refreshAutoStart(now)
 	return a.project(ctx, hostUserId, 0, now), nil
 }
 
@@ -238,6 +238,7 @@ func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64, snapsh
 
 // Run 在给定上下文中串行处理请求与定时检查，收到取消或收桌后退出。
 func (a *Actor) Run(ctx context.Context) {
+	a.runCtx = ctx
 	stop := func() { a.stopOnce.Do(func() { close(a.done) }) }
 	defer stop()
 	ticker := time.NewTicker(a.deps.TickInterval)
@@ -375,7 +376,9 @@ func (a *Actor) handleCommand(ctx context.Context, command value.Command) (value
 		Accepted: err == nil,
 		TableId:  a.table.Id,
 	}
-	if current := a.table.Hand; current != nil {
+	if a.table.PreHandActive() {
+		result.HandId = a.table.PreHand.HandId
+	} else if current := a.table.Hand; current != nil {
 		result.HandId = current.Id
 	}
 	result.View = a.project(ctx, command.UserId, beforeSeq, now)
@@ -399,6 +402,10 @@ func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) 
 		return a.handleLeaveSeat(ctx, command.UserId, now)
 	case *value.StartHandCommand:
 		return a.handleStartHand(command.UserId, now)
+	case *value.RollDiceCommand:
+		return a.handleRollDice(command.UserId, payload, now)
+	case *value.ExchangeCommand:
+		return a.handleExchange(command.UserId, payload, now)
 	case *value.DingqueCommand:
 		return a.handleDingque(command.UserId, payload, now)
 	case *value.DiscardCommand:

@@ -4,40 +4,51 @@ import "mahjong/src/constant"
 
 // Hand 是一手牌（一局）的运行时状态。
 type Hand struct {
-	Id              string
-	Phase           constant.HandPhase
-	Wall            *Wall
-	DealerSeat      int
-	ActingSeat      int
-	Deadline        int64
-	DingqueDeadline int64
-	Players         map[int]*HandPlayer
-	Discards        [constant.SeatCount][]Tile
-	LastDiscard     *Discard
-	Actions         []Action
-	TurnSeq         int64
-	StartTime       int64
-	EndTime         int64
-	EndReason       constant.HandEndReason
-	ClaimSeq        int64
-	ClaimWindow     *ClaimWindow
-	TurnOptions     []ClaimOption
-	Wins            []Win
-	WinTiles        []Tile
-	ScoreLedger     []ScoreTransfer
-	AfterKongSeat   int
+	Id                  string
+	Phase               constant.HandPhase
+	Wall                *Wall
+	DealerSeat          int
+	ActingSeat          int
+	Deadline            int64
+	DingqueDeadline     int64
+	ExchangeDeadline    int64
+	ExchangeDirection   constant.ExchangeDirection
+	Players             map[int]*HandPlayer
+	Discards            [constant.SeatCount][]Tile
+	LastDiscard         *Discard
+	Actions             []Action
+	TurnSeq             int64
+	StartTime           int64
+	EndTime             int64
+	EndReason           constant.HandEndReason
+	ClaimSeq            int64
+	ClaimWindow         *ClaimWindow
+	TurnOptions         []ClaimOption
+	TurnOptionsDeadline int64
+	Wins                []Win
+	WinTiles            []Tile
+	ScoreLedger         []ScoreTransfer
+	AfterKongSeat       int
+}
+
+// ClearTurnOptions 结束本次自摸或杠的选择窗口。
+func (h *Hand) ClearTurnOptions() {
+	h.TurnOptions = nil
+	h.TurnOptionsDeadline = 0
 }
 
 // HandPlayer 是某个座位在这一手牌中的私有状态。
 type HandPlayer struct {
-	UserId      int64
-	IsBot       bool
-	Tiles       []Tile
-	DingqueSuit constant.Suit
-	HasDingque  bool
-	LastDrawn   *Tile
-	Melds       []Meld
-	Won         bool
+	UserId        int64
+	IsBot         bool
+	Tiles         []Tile
+	DingqueSuit   constant.Suit
+	HasDingque    bool
+	ExchangeTiles []Tile
+	ReceivedTiles []Tile
+	LastDrawn     *Tile
+	Melds         []Meld
+	Won           bool
 }
 
 // Discard 是一条弃牌记录。

@@ -19,10 +19,27 @@ type LeaveSeatCommand struct{}
 
 func (LeaveSeatCommand) commandKind() constant.CommandKind { return constant.CommandKindLeaveSeat }
 
-// StartHandCommand 由 host 立即开手。
+// StartHandCommand 将当前座位标记为准备；保留 kind 3 的命令编号。
 type StartHandCommand struct{}
 
 func (StartHandCommand) commandKind() constant.CommandKind { return constant.CommandKindStartHand }
+
+// RollDiceCommand 请求服务端为当前掷骰座位掷骰。
+type RollDiceCommand struct {
+	HandId  string
+	ViewSeq int64
+}
+
+func (RollDiceCommand) commandKind() constant.CommandKind { return constant.CommandKindRollDice }
+
+// ExchangeCommand 提交本座位要交换的三张牌。
+type ExchangeCommand struct {
+	HandId  string
+	ViewSeq int64
+	Tiles   []Tile
+}
+
+func (ExchangeCommand) commandKind() constant.CommandKind { return constant.CommandKindExchange }
 
 // DingqueCommand 定缺。
 type DingqueCommand struct {

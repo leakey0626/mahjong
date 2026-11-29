@@ -24,6 +24,26 @@ const (
 	HandPhasePlaying  HandPhase = 2
 	HandPhaseClaiming HandPhase = 3
 	HandPhaseEnded    HandPhase = 4
+	HandPhaseExchange HandPhase = 5
+)
+
+// PreHandStage 是发牌前的掷骰步骤。
+type PreHandStage int64
+
+const (
+	PreHandElectDealer  PreHandStage = 1
+	PreHandRollExchange PreHandStage = 2
+	PreHandDiceComplete PreHandStage = 3
+)
+
+// ExchangeDirection 表示每家送牌的方向，下一家按座位号递增。
+type ExchangeDirection int64
+
+const (
+	ExchangeOpposite  ExchangeDirection = 0
+	ExchangeNext      ExchangeDirection = 1
+	ExchangePrevious  ExchangeDirection = 2
+	ExchangeTileCount                   = 3
 )
 
 // HandEndReason 是一手牌结束的原因。
@@ -49,6 +69,8 @@ const (
 	CommandKindRemoveBot CommandKind = 8
 	CommandKindClaim     CommandKind = 9
 	CommandKindPass      CommandKind = 10
+	CommandKindRollDice  CommandKind = 11
+	CommandKindExchange  CommandKind = 12
 )
 
 // EventKind 是牌桌事件类型。
@@ -61,6 +83,7 @@ const (
 	EventKindPlayerLeft         EventKind = 4
 	EventKindTableEnded         EventKind = 5
 	EventKindHostChanged        EventKind = 6
+	EventKindPlayerReady        EventKind = 7
 	EventKindHandStarted        EventKind = 20
 	EventKindTilesDealt         EventKind = 21
 	EventKindDingqueChosen      EventKind = 22
@@ -74,6 +97,9 @@ const (
 	EventKindClaimResolved      EventKind = 30
 	EventKindMeldFormed         EventKind = 31
 	EventKindHuDeclared         EventKind = 32
+	EventKindDiceRolled         EventKind = 33
+	EventKindExchangeSelected   EventKind = 34
+	EventKindExchangeCompleted  EventKind = 35
 )
 
 // ClaimKind 是碰/杠/胡等鸣牌类型；ConcealedKong 与 AddedKong 只出现在自己回合。

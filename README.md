@@ -1,25 +1,28 @@
 # 四川麻将 Web 后端
 
-单进程多桌的四川麻将后端。本期实现四川麻将血战到底完整规则：108 张牌墙、定缺、摸打轮转、碰/杠/胡、一炮多响、抢杠、刮风下雨、门前清/断幺九/根、番型与每手结算、荒庄查大叫/查花猪，以及注册登录、开桌入座、stint（在座记录）记账和 3 只系统机器人。
+单进程多桌的四川麻将后端。支持四席准备、掷骰定庄和换三张，以及 108 张牌墙、定缺、摸打轮转、碰/杠/胡、一炮多响、抢杠、刮风下雨、番型结算、荒庄查大叫/查花猪、在座记账和系统机器人。
 
-每手结束后真人的分数立即落库（可正可负），机器人分数只留在内存视图、不写任何系统账户。机器人决策仍是 stub：只机械定缺/出牌，鸣牌窗口一律过牌，自己回合不主动自摸/杠；策略/引擎留待下期。
+每手结束后真人的分数立即落库（可正可负），机器人分数只留在内存视图、不写任何系统账户。系统机器人（团子/猫咪/鹅）共用同一套均衡策略：定缺、出牌、碰/杠/胡、自摸与主动杠全部由规则感知的启发式引擎决策，失败时由 Actor 机械兜底。
 
 ## 架构
 
 - **Manager**（`src/service/table/manager.go`）：单进程内的多桌注册表，维护 `rooms`、一人一桌的 `userIndex` 预留、`max_tables` 上限、收桌后 60 秒墓碑；按 `table_id` 路由命令与视图。
 - **Actor**（`src/service/table/actor.go`）：每桌一个串行 goroutine，独占该桌运行时状态；命令、视图、内部定时事件都通过 channel 进入，无锁并发。
-- **事件总线 + Projector**：每桌独立事件日志（seq 单调、容量 4096）；`TilesDealt`、`TileDrawn` 为私有事件，投影器按 viewer 过滤，其他玩家只能看到手牌张数。
+- **事件总线与 Projector** 为每桌维护独立日志，序号单调递增，容量 4096。`TilesDealt`、`TileDrawn` 只发给事件发生时的持牌账号。
 - **命令幂等**：每个用户每桌独立命令序号。相同 seq 重放上次结果，更小的 seq 返回 `StaleSequence`；失败的命令同样消费 seq；离座后序号重置，重新入座从 1 开始。
-- **手牌流程**（`src/service/hand/`）：`Waiting → Dingque → Playing → Claiming → Ended`；出牌后先开碰/杠/胡窗口，窗口解决后再摸牌或荒庄，保证最后一张摸到的牌可以打出；守恒 `墙 + 手牌 + 副露 + 弃牌 + 胡牌张 == 108`。
+- **手牌流程**（`src/service/table/`、`src/service/hand/`）从四席准备开始，依次进入掷骰、发牌、换三张、定缺、摸打和结算。弃牌有可选鸣牌时先完成确认，再摸牌或荒庄。始终保持 `墙 + 手牌 + 副露 + 弃牌 + 胡牌张 == 108`。
 - **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；host 离开自动转移；最后一名真人离开自动收桌。
 - **规则引擎**：`src/domain/rule` 的 `Sichuan` 无状态实现完整血战规则，生产由 `mod/server` 注入；`Stub` 保留作为测试默认。
-- **机器人**：`src/service/bot` 的 `Decider` 仍是 stub；Actor 收到失败决策后走机械兜底（定缺选最少花色、出牌优先缺门/刚摸的牌），鸣牌窗口自动过牌。
+- **机器人**：`src/service/bot` 的 `Engine` 是无状态启发式决策引擎，Actor 通过 `Observe` 构造只含公开信息的 `Observation` 并异步调度；引擎失败/超时后走机械兜底（定缺选最少花色、出牌优先缺门/刚摸的牌，有胡先胡），不会卡住鸣牌窗口。详见下文「系统机器人」。
 
 ## 四川规则与计分
 
-- 4 人血战到底，108 张（万/条/筒，无字牌）；定缺后必须先打完缺门牌，不能吃。
+- 每手四席准备才开始。第一手按座位依次掷两颗骰子，点数和最大者坐庄，最高分并列者按座位顺序重掷。后续由上一手最先胡牌的座位坐庄，无人胡沿用上一手庄位。同一炮多人胡按服务端的座位结算顺序确定首位。
+- 庄家每手另掷两颗骰子，按总点数决定换三张的方向。1、3、7、11 和对家互换，2、6、10 顺时针给右家，4、8、12 逆时针给左家。5、9 由庄家重新掷两颗骰子，每次重掷有 15 秒。四家各确认三张同花色手牌后同时交换，再定缺。
+- 服务端先洗好完整 108 张墙牌，按庄家骰点确定开门方并切墙。依座位抓三轮四张，庄家跳牌至 14 张，其余各 13 张。正常摸牌取墙头，杠后补牌取墙尾，两个方向共用同一剩余牌墙。
+- 4 人血战到底，108 张（万/条/筒，无字牌）。四家暗选定缺并同时亮出花色。定缺后必须先打完缺门牌，不能吃。
 - 胡牌后退出后续摸打与赔付；3 人胡或牌墙摸完结束本手。一炮多响时同一张弃牌所有可胡者都胡，点炮者分别支付；抢杠胡同样可多家。已胡玩家不再支付杠分与胡分。
-- 鸣牌优先级：胡 > 杠 > 碰。杠需要补牌，牌墙为空时不能杠；暗杠不可抢，补杠可被抢杠胡。
+- 鸣牌优先级依次为胡、杠、碰。牌墙最后一张打出后只可胡，所有玩家过牌则荒庄。暗杠不可抢，补杠可被抢杠胡。
 - 刮风下雨即时入账：直杠由放杠者付 2×底分，补杠每个未胡玩家付 1×，暗杠每个未胡玩家付 2×。
 - 荒庄只结算未胡玩家：花猪赔每个非花猪未胡玩家 16×底分且不再参与查大叫；非花猪未听牌者赔每个听牌者其最大可能番；不退税。第 3 家胡牌立即结束，不做查叫；收桌只汇总已发生的杠/胡账本。
 - 底分 1，不封顶；最终结算零和，玩家本手分数可正可负，每手结束后立即落库。
@@ -38,6 +41,55 @@
 加番各 +1、可叠加：门清（无明副露，暗杠不影响）、断幺九、自摸、杠上花、杠上炮、抢杠胡、金钩钓（4 个明副露单钓将，与门清互斥；暗杠不算明副露）、海底捞月（仅自摸最后一张）、每个“根”（四张同牌，含杠；龙七对/清龙七对吸收首根，后续根才 +1）。
 
 倍数 = `2^(总番-1)`，1 番=1 倍、2 番=2 倍，不封顶。本期定死的边界：七对不能带暗杠；绝张也算听（候选牌已持有 4 张则跳过）；海底只认自摸；结束原因优先级 3 胡 > 牌墙空 > 收桌。
+
+## 系统机器人
+
+系统固定三只机器人：团子、猫咪、鹅。三者不做风格区分，共用同一个 `Engine` 与同一份均衡 `Config`；身份只影响昵称。
+
+决策链路：
+
+- `Observation` 只含自己的手牌/摸牌、公开弃牌/副露/定缺/手牌数、已胡明牌与公开账本，不含牌墙顺序和其他玩家手牌。
+- 定缺：枚举三门，按清缺后的向听/有效进张/番值打分；`EnableDingqueMC` 可换成摸牌采样版，默认关闭。
+- 出牌：向听（含七对）+ 有效进张 + 精确番值（调 `rule.EvaluateWin`）+ 未听牌时的番潜力；对 top 候选用不可见牌池无放回采样估计点炮危险；尾盘默认用有界 rollout：枚举候选弃牌，按采样隐藏手牌与牌墙把剩余牌墙打完（含初始弃牌胡、一炮多响、最后一张海底），用 `rule.Settle` 精确结算查大叫/花猪，取期望最高者；超时或平局回退「避免花猪 > 保持听牌 > 最大听牌番 > 安全度」。
+- 鸣牌：有胡必胡；碰/直杠/补杠比较鸣后手牌与过牌的价值差，补杠乘上被抢杠概率与赔付；`ClaimMargin` 控制最小收益。杠后补牌从不可见池采样，续行出牌按完整进攻模型估值（`Kong.FullContinuation`）。
+- 自己回合：先自摸胡，再比较暗杠/补杠与最佳出牌；仍有定缺牌时只打缺门。
+- 决策失败/超时由 Actor 兜底：有胡先胡，否则机械出牌或过牌。
+
+强度评测与调参（纯 CPU，无深度学习/GPU）：
+
+- `src/service/bot/arena` 提供无头四人对局：同一 seed 同一牌墙、候选座位轮转；指标含每手均分、和牌、点炮、花猪、听牌、杠与决策 p50/p95。对手池：`production`（冻结生产快照）、`efficiency`（冻结只比牌效率）、`mechanical`（机械规则）、`configured`（指定配置）与四座联赛。
+- 评测方法（P0 加固）：
+  - 冻结对照：`arena.FrozenProductionConfig()` / `FrozenEfficiencyConfig()` 是显式完整字面量，配置指纹由 golden 测试锁定，不随 `DefaultConfig()` 漂移；采纳新默认时同一次改动更新 `DefaultConfig`、冻结快照与指纹。
+  - 同牌同流：h2h 中候选与基线同 seed、同 `HandId`、同对手池键，逐局重建 decider；`-deterministic` 用固定预算替代墙钟 deadline，结果可复现。
+  - 统计与采纳：每次 h2h ≥2000 seeds（8000 座位样本），候选与基线逐 seed 配对，按 seed 聚类 bootstrap 95% CI。采纳规则固定为 `pairedMean > minEffect && clusterLow > 0 && seeds >= 2000 && faulted == 0 && p95 <= maxP95`；未过线项默认关闭并保留负面报告。
+- 配置门与 held-out 结论（各 2000 个全新 seed、零故障；均分差为每手每座，括号内为聚类 95% CI）：
+
+  | 门 | 配置 | 当前默认 | held-out 结论 |
+  |---|---|---|---|
+  | P1 番潜力 | `fan_potential_weight` | 1 | 采纳 +0.147（+0.052~+0.248） |
+  | P1 听牌期望番 | `wait_fan_mode=copies` | max | 拒绝 +0.023（-0.039~+0.083） |
+  | P2 精确危险 | `danger.model=exact` | max | 拒绝 +0.008（-0.076~+0.086） |
+  | P3 尾盘 rollout | `endgame.mode=rollout`，4 rollouts/2 候选 | rollout/4/2 | 采纳 +0.039（+0.005~+0.078） |
+  | P4 杠完整续行 | `kong.full_continuation` | true | 采纳 +0.256（+0.195~+0.321） |
+  | P5 一摸 lookahead | `lookahead.enabled` | false | 拒绝 +0.059（-0.074~+0.213），p95 40.7ms |
+  | P6 竞速感知 | `race.enabled` | false | 拒绝（负）-0.116（-0.206~-0.034） |
+
+  其余门（`danger.sampling=conditioned`、`kong.conditioned_replacement/post_kong_danger/exact_rob`、`claim.rebuild_post_claim`、`lookahead`、`race`、`pimc`）默认关闭；开发网格中的负面组合（如 p2 条件采样、p4 单门除 full_continuation 外均 ≤0 或无效应）不进入生产。
+- 最终 held-out 强度（2000 个全新 seed、10000 局、零故障，组合候选 vs 冻结 `balanced-v2`）：每手每座均分 **+0.365**（+0.154~+0.544），综合分 +0.348（+0.126~+0.534），决策 p95 16.3ms（基线 16.0ms）。稳健性池：对冻结 efficiency **+0.629**（+0.395~+0.862），对 mechanical **+7.086**（+6.702~+7.501），对 `efficiency,production,mechanical,efficiency` 联赛 **+2.716**（+2.469~+2.965）。
+- 当前生产参数为 `DefaultConfig()`（`balanced-v3`）：在 `balanced-v2` 上按上述规则采纳 P1 番潜力、P3 尾盘 rollout（4/2）与 P4 杠完整续行；三只机器人仍共用这一份配置。
+- `cmd/bot-tune` 支持单参数扫描、多参数搜索、消融、h2h 与稳健性验证：
+
+  ```bash
+  go run ./cmd/bot-tune -mode sweep  -train-seeds 200 -val-seeds 300 -workers 10 -out sweep.json
+  go run ./cmd/bot-tune -mode search -val-seeds 300 -iterations 100 -workers 10 -out search.json
+  go run ./cmd/bot-tune -mode ablate -val-seeds 300 -workers 10 -out ablate.json
+  go run ./cmd/bot-tune -mode validate -test-seeds 400 -workers 10 -out final.json
+  go run ./cmd/bot-tune -mode h2h -seeds 2000 -workers 10 -deterministic \
+    -config-base production -config delta.json -opponents production -out h2h.json
+  ```
+
+  train/validation/test seed 严格分离，最终强度只看 held-out test。
+- PIMC-lite（`pimc.go`）保留但默认关闭：早期 300 个 held-out test seed 的 1v3 对照中，即便把覆盖范围收窄到启发式同分候选（`tie_window`），每手仍比纯启发式少 0.89 分（95% CI -1.68~-0.18），决策 p95 107.7ms 对 21.0ms。尾盘有界 rollout（P3）复用其采样机制，但只在最后 6 张启用并被 held-out 采纳。
 
 ## 目录
 
@@ -59,7 +111,9 @@ src/
   service/login            注册/登录/登出/账本
   service/table            多桌 Manager、每桌 Actor、投影器
   service/hand             手牌流程、鸣牌窗口与结算接线
-  service/bot              机器人决策接口与 stub
+  service/bot              机器人决策引擎、安全采样与 PIMC
+  service/bot/arena        无头对局与配对评测夹具
+cmd/bot-tune/              CPU 调参/消融/验证命令
 ```
 
 ## 运行
@@ -85,15 +139,25 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 
 ```json
 {
-  "action_timeout_seconds": 15,
-  "dingque_timeout_seconds": 15,
-  "auto_start_delay_seconds": 3,
   "disconnect_leave_seconds": 120,
   "pending_leave_action_delay_seconds": 1,
   "disconnect_scan_interval_seconds": 10,
   "enable_bots": true
 }
 ```
+
+所有牌桌使用后端固定时限。
+
+| 阶段 | 时限 | 到时处理 |
+|---|---|---|
+| 准备 | 等四席确认 | 继续等待 |
+| 掷骰 | 15 秒 | 代掷 |
+| 换三张 | 60 秒 | 代选 |
+| 定缺 | 30 秒 | 代选 |
+| 出牌 | 60 秒 | 代打 |
+| 碰、杠、胡确认 | 30 秒 | 过 |
+
+自己回合的自摸、暗杠或补杠选项也在 30 秒后关闭，出牌仍使用原来的 60 秒期限。出牌倒计时和鸣牌倒计时分别发给当前出牌人和拥有未提交选项的玩家。旧配置文件中的对局时长字段会被忽略。
 
 ## HTTP 协议
 
@@ -115,13 +179,13 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | GET | `/ledger` | 本人金币与 stint 记录 |
 | GET | `/settlements?limit=` | 本人最近结算历史（默认 20、上限 100） |
 
-命令通用字段：`table_id`、`seq`、`kind`，按 kind 追加字段。`kind`：1 入座（`seat_index` 可选）、2 离座、3 开手（host）、4 定缺（`hand_id`,`dingque_suit`）、5 出牌（`hand_id`,`tile{suit,rank}`,`view_seq`）、6 收桌（host）、7 添加机器人（`bot_id`）、8 移除机器人（`seat_index`）、9 鸣牌（`hand_id`,`claim_kind`,`tile`,`window_id`,`view_seq`；`from_seat` 可选）、10 过牌（`hand_id`,`window_id`,`view_seq`）。
+命令通用字段为 `table_id`、`seq`、`kind`。`kind=3` 表示当前座位准备，`kind=11` 由轮到的座位提交掷骰，`kind=12` 以 `tiles` 提交三张同花色手牌。碰、杠、胡用 `kind=9`，过用 `kind=10`。在自己摸牌后跳过自摸或杠时，`window_id` 留空。完整字段和视图见 [HTTP 协议](docs/protocol.md)。
 
 `suit`：1 万、2 条、3 筒；`rank`：1–9。`claim_kind`：1 碰、2 直杠、3 胡、5 暗杠、6 补杠。自己回合的自摸/暗杠/补杠也走 kind 9，`window_id` 留空。`view_seq` 在出牌、鸣牌、过牌时校验；鸣牌/过牌还要求 `window_id` 与当前窗口一致。视图返回 `next_command_seq`，客户端应使用该值作为下一条命令的 `seq`。
 
-事件 kind：1 `TableCreated`、2 `PlayerSeated`、3 `PlayerPendingLeave`、4 `PlayerLeft`、5 `TableEnded`、6 `HostChanged`；20 `HandStarted`、21 `TilesDealt`（私有）、22 `DingqueChosen`、23 `DingquePhaseEnded`、24 `TileDrawn`（私有）、25 `TileDiscarded`、26 `TurnStarted`、27 `HandEnded`、28 `HandSettled`、29 `ClaimWindowStarted`（`window_id,turn_seq,rob_kong`）、30 `ClaimResolved`（`window_id,from_seat,tile,seat_index,kind,all_pass`）、31 `MeldFormed`（`from_seat`）、32 `HuDeclared`（`self_draw,rob_kong,after_kong,last_tile,fans,fan_total,multiplier`）。私有事件对其他人不可见，事件 seq 允许出现空洞。
+定缺确认事件（kind=22）只对本人提供具体花色，定缺结束事件（kind=23）以 `suits` 按座位公布四家花色。发牌和摸牌事件只对本人可见，因此不同观察者收到的事件序号可能有空洞。事件枚举和载荷见 [HTTP 协议](docs/protocol.md)。
 
-视图按观察者过滤：`turn_options` 只对行动者可见，`claim_window.options` 只对本人且尚未响应时可见；`wins`、`melds`、`is_won`、`scoreboard` 公开；`revealed_tiles` 仅在已胡或本手结束时填充。`scoreboard` 是实时分数（`Hand.ScoreLedger` 汇总），`settlement` 是最终结算（含查叫明细 `hua_zhu`/`tings`/`ting_fan_total`/`ting_multiplier` 与 `items` 收支明细）。座位上的 `session_delta` 是本桌累计净分（含机器人、公开），本人视图的 `my_coins` 是已落库金币。
+操作选项只发给有权且尚未响应的玩家。进行中的牌局公开胡牌状态和胡牌张，胡牌者本人可见自己的番型和倍数，`scoreboard` 只汇总公开杠分。结算时亮出所有本手玩家的完整手牌和胡牌得分，点炮或抢杠胡的胡牌张附在 `revealed_tiles` 末尾。`settlement` 包含最终收支、番型、查叫和查花猪明细，`hand.players` 保留本手的原始玩家，即使有人在手后补位。`session_delta` 是本桌累计净分，`my_coins` 是本人已落库金币。
 
 ## 持久化
 

@@ -43,7 +43,7 @@ func (l *Loader) Load() (*entity.TableConfig, error) {
 		return nil, fmt.Errorf("read config %s: %w", l.path, err)
 	}
 
-	cfg := &entity.TableConfig{}
+	cfg := Default()
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", l.path, err)
 	}
@@ -56,9 +56,6 @@ func (l *Loader) Load() (*entity.TableConfig, error) {
 // Default 返回默认牌桌配置。
 func Default() *entity.TableConfig {
 	return &entity.TableConfig{
-		ActionTimeoutSeconds:           15,
-		DingqueTimeoutSeconds:          15,
-		AutoStartDelaySeconds:          3,
 		DisconnectLeaveSeconds:         120,
 		PendingLeaveActionDelaySeconds: 1,
 		DisconnectScanIntervalSeconds:  10,
@@ -68,12 +65,6 @@ func Default() *entity.TableConfig {
 
 func validate(cfg *entity.TableConfig) error {
 	switch {
-	case cfg.ActionTimeoutSeconds <= 0:
-		return errors.New("action_timeout_seconds must be positive")
-	case cfg.DingqueTimeoutSeconds <= 0:
-		return errors.New("dingque_timeout_seconds must be positive")
-	case cfg.AutoStartDelaySeconds < 0:
-		return errors.New("auto_start_delay_seconds must not be negative")
 	case cfg.DisconnectLeaveSeconds <= 0:
 		return errors.New("disconnect_leave_seconds must be positive")
 	case cfg.PendingLeaveActionDelaySeconds <= 0:

@@ -25,11 +25,13 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 
 	winTile := claimTile(constant.SuitTiao, 5)
 	hand := &entity.Hand{
-		Id:         "hand-claim",
-		Phase:      constant.HandPhasePlaying,
-		Wall:       entity.NewWall(),
-		DealerSeat: 0,
-		ActingSeat: 0,
+		Id:                  "hand-claim",
+		Phase:               constant.HandPhasePlaying,
+		Wall:                entity.NewWall(),
+		DealerSeat:          0,
+		ActingSeat:          0,
+		Deadline:            1060,
+		TurnOptionsDeadline: 1030,
 		TurnOptions: []entity.ClaimOption{{
 			Kind:       constant.ClaimKindHu,
 			Tile:       winTile,
@@ -71,20 +73,28 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		ScoreLedger: []entity.ScoreTransfer{
 			{FromSeat: 1, ToSeat: 0, Amount: 2, Kind: constant.ScoreKindHu},
 			{FromSeat: 2, ToSeat: 0, Amount: 2, Kind: constant.ScoreKindHu},
+			{FromSeat: 3, ToSeat: 0, Amount: 2, Kind: constant.ScoreKindKongConcealed},
 		},
 	}
 	table.Hand = hand
 	projector := NewProjector(nil, botprofile.New())
 	ctx := context.Background()
 
-	actingView := projector.Project(ctx, table, 100, 1, 1, 1000, false, nil, nil, nil)
-	if len(actingView.Hand.TurnOptions) != 1 {
-		t.Fatalf("acting viewer turn options = %+v", actingView.Hand.TurnOptions)
+	turnEvent := &value.TurnStartedEvent{HandId: hand.Id, SeatIndex: 0, Deadline: 1060}
+	huEvent := &value.HuDeclaredEvent{HandId: hand.Id, SeatIndex: 0, Tile: winTile, Fans: hand.Wins[0].Fans, FanTotal: 2, Multiplier: 2}
+	turnEvents := []value.Event{
+		{Kind: constant.EventKindTurnStarted, Payload: turnEvent},
+		{Kind: constant.EventKindHuDeclared, Payload: huEvent},
+	}
+	actingView := projector.Project(ctx, table, 100, 1, 1, 1000, false, nil, nil, turnEvents)
+	if len(actingView.Hand.TurnOptions) != 1 || actingView.Hand.Deadline != 1060 ||
+		actingView.Hand.TurnOptionsDeadline != 1030 || actingView.Events[0].Payload.(*value.TurnStartedEvent).Deadline != 1060 {
+		t.Fatalf("acting viewer did not receive their own timer and options: %+v", actingView.Hand)
 	}
 	if len(actingView.Hand.Wins) != 1 || len(actingView.Hand.Scoreboard) != constant.SeatCount {
 		t.Fatalf("wins=%d scoreboard=%d", len(actingView.Hand.Wins), len(actingView.Hand.Scoreboard))
 	}
-	wantBoard := []int64{4, -2, -2, 0}
+	wantBoard := []int64{2, 0, 0, -2}
 	for seat, want := range wantBoard {
 		if actingView.Hand.Scoreboard[seat].Delta != want {
 			t.Fatalf("scoreboard[%d] = %d, want %d", seat, actingView.Hand.Scoreboard[seat].Delta, want)
@@ -99,10 +109,21 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 	if len(actingView.Hand.Players[1].RevealedTiles) != 0 {
 		t.Fatalf("playing seat tiles revealed: %+v", actingView.Hand.Players[1].RevealedTiles)
 	}
+	if actingView.Hand.Wins[0].Multiplier != 2 || actingView.Events[1].Payload.(*value.HuDeclaredEvent).FanTotal != 2 {
+		t.Fatal("winner lost their private scoring details")
+	}
 
-	otherView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil, nil)
-	if len(otherView.Hand.TurnOptions) != 0 {
-		t.Fatalf("non acting viewer turn options = %+v", otherView.Hand.TurnOptions)
+	otherView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil, turnEvents)
+	if len(otherView.Hand.TurnOptions) != 0 || otherView.Hand.Deadline != 0 ||
+		otherView.Hand.TurnOptionsDeadline != 0 || otherView.Events[0].Payload.(*value.TurnStartedEvent).Deadline != 0 || turnEvent.Deadline != 1060 {
+		t.Fatalf("non acting viewer received a private turn timer or options: %+v", otherView.Hand)
+	}
+	win := otherView.Hand.Wins[0]
+	otherHu := otherView.Events[1].Payload.(*value.HuDeclaredEvent)
+	if win.Tile != winTile || win.FanTotal != 0 || win.Multiplier != 0 || len(win.Fans) != 0 || len(win.Payers) != 0 ||
+		otherHu.Tile != winTile || otherHu.FanTotal != 0 || otherHu.Multiplier != 0 || len(otherHu.Fans) != 0 ||
+		huEvent.FanTotal != 2 || len(hand.Wins[0].Fans) == 0 {
+		t.Fatalf("incorrect opponent win redaction: win=%+v event=%+v", win, otherHu)
 	}
 
 	hand.Phase = constant.HandPhaseClaiming
@@ -129,6 +150,7 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		t.Fatal("claimant window missing")
 	}
 	if claimantView.Hand.ClaimWindow.Responded || len(claimantView.Hand.ClaimWindow.Options) != 1 ||
+		claimantView.Hand.ClaimWindow.Deadline != 1010 || claimantView.Hand.Deadline != 0 ||
 		claimantView.Hand.ClaimWindow.Options[0].Kind != constant.ClaimKindPong {
 		t.Fatalf("unexpected claimant window: %+v", claimantView.Hand.ClaimWindow)
 	}
@@ -136,16 +158,26 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 	if !respondedView.Hand.ClaimWindow.Responded || respondedView.Hand.ClaimWindow.MyResponse != constant.ClaimKindHu {
 		t.Fatalf("responded state missing: %+v", respondedView.Hand.ClaimWindow)
 	}
-	if len(respondedView.Hand.ClaimWindow.Options) != 0 {
-		t.Fatalf("responded viewer still sees options: %+v", respondedView.Hand.ClaimWindow.Options)
+	if len(respondedView.Hand.ClaimWindow.Options) != 0 || respondedView.Hand.ClaimWindow.Deadline != 0 {
+		t.Fatalf("responded viewer still sees options or timer: %+v", respondedView.Hand.ClaimWindow)
 	}
-	bystanderView := projector.Project(ctx, table, 103, 1, 1, 1000, false, nil, nil, nil)
-	if bystanderView.Hand.ClaimWindow == nil || len(bystanderView.Hand.ClaimWindow.Options) != 0 {
-		t.Fatalf("bystander sees options: %+v", bystanderView.Hand.ClaimWindow)
+	claimEvent := &value.ClaimWindowStartedEvent{Deadline: 1010}
+	claimEvents := []value.Event{{Kind: constant.EventKindClaimWindowStarted, Payload: claimEvent}}
+	for _, viewer := range []int64{103, 200} {
+		bystanderView := projector.Project(ctx, table, viewer, 1, 1, 1000, false, nil, nil, claimEvents)
+		if bystanderView.Hand.ClaimWindow == nil || len(bystanderView.Hand.ClaimWindow.Options) != 0 ||
+			bystanderView.Hand.ClaimWindow.Deadline != 0 || bystanderView.Hand.Deadline != 0 ||
+			bystanderView.Events[0].Payload.(*value.ClaimWindowStartedEvent).Deadline != 0 || claimEvent.Deadline != 1010 {
+			t.Fatalf("viewer %d received private claim options or timer: %+v", viewer, bystanderView.Hand)
+		}
 	}
 
 	hand.Phase = constant.HandPhaseEnded
 	hand.ClaimWindow = nil
+	hand.Wins = append(hand.Wins,
+		entity.Win{Seat: 1, FromSeat: 3, Tile: winTile, RobKong: true},
+		entity.Win{Seat: 2, FromSeat: 3, Tile: winTile, RobKong: true},
+	)
 	settlement := &value.Settlement{
 		HandId: hand.Id,
 		Reason: constant.HandEndReasonAllWon,
@@ -156,7 +188,7 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 			{SeatIndex: 3, DeltaCoins: -4},
 		},
 	}
-	endedView := projector.Project(ctx, table, 103, 1, 1, 1000, false, settlement, nil, nil)
+	endedView := projector.Project(ctx, table, 103, 1, 1, 1000, false, settlement, nil, turnEvents)
 	if endedView.Hand.Settlement == nil || len(endedView.Hand.Settlement.Entries) != constant.SeatCount {
 		t.Fatalf("settlement missing from ended view: %+v", endedView.Hand.Settlement)
 	}
@@ -168,5 +200,17 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		if len(endedView.Hand.Players[seat].RevealedTiles) == 0 {
 			t.Fatalf("ended hand seat %d not revealed", seat)
 		}
+	}
+	if len(endedView.Hand.Players[0].RevealedTiles) != len(hand.Players[0].Tiles) {
+		t.Fatal("self-draw tile was appended again")
+	}
+	for _, seat := range []int{1, 2} {
+		tiles := endedView.Hand.Players[seat].RevealedTiles
+		if len(tiles) != len(hand.Players[seat].Tiles)+1 || tiles[len(tiles)-1] != winTile {
+			t.Fatalf("seat %d did not reveal the shared winning tile: %v", seat, tiles)
+		}
+	}
+	if endedView.Hand.Wins[0].Multiplier != 2 || endedView.Events[1].Payload.(*value.HuDeclaredEvent).FanTotal != 2 {
+		t.Fatal("ended view did not restore winner scoring details")
 	}
 }

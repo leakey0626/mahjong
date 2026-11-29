@@ -102,6 +102,12 @@ func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 
 func TestManagerBotHandAndPendingLeaveClosesTable(t *testing.T) {
 	env := newTestEnv(t)
+	rolls := [][2]int{{6, 6}, {1, 2}, {2, 2}, {2, 3}, {3, 3}}
+	env.deps.RollDice = func() ([2]int, value.Error) {
+		dice := rolls[0]
+		rolls = rolls[1:]
+		return dice, nil
+	}
 	manager := startManager(t, env, 4)
 
 	created := createTable(t, manager, 100, 3)
@@ -115,20 +121,35 @@ func TestManagerBotHandAndPendingLeaveClosesTable(t *testing.T) {
 	}
 	actor := currentRoom.actor
 
-	startResult, err := submitManager(t, manager, 100, tableId, 1, &value.StartHandCommand{})
+	ready, err := submitManager(t, manager, 100, tableId, 1, &value.StartHandCommand{})
 	requireNoError(t, err)
-	if !startResult.Accepted || startResult.HandId == "" || startResult.View == nil || startResult.View.Hand == nil {
-		t.Fatalf("unexpected start hand result %+v", startResult)
+	if !ready.Accepted || ready.View.Hand != nil || ready.View.PreHand.RollingSeat != 0 {
+		t.Fatalf("expected first dealer roll after host becomes ready, got %+v", ready)
 	}
-	if startResult.View.Hand.Phase != constant.HandPhaseDingque {
-		t.Fatalf("expected dingque phase, got %d", startResult.View.Hand.Phase)
+	preHandId := ready.HandId
+	_, err = submitManager(t, manager, 100, tableId, 2, &value.RollDiceCommand{HandId: preHandId, ViewSeq: ready.View.Seq})
+	requireNoError(t, err)
+
+	var current *value.TableView
+	waitUntil(t, 2*time.Second, "bots finish electing dealer", func() bool {
+		current = viewManager(t, manager, 100, tableId)
+		return current.PreHand.Stage == constant.PreHandRollExchange && current.PreHand.RollingSeat == 0
+	})
+	dealt, err := submitManager(t, manager, 100, tableId, 3, &value.RollDiceCommand{HandId: preHandId, ViewSeq: current.Seq})
+	requireNoError(t, err)
+	if dealt.View.Hand.Phase != constant.HandPhaseExchange || dealt.View.Hand.WallRemaining != constant.WallSize-constant.HandSize*constant.SeatCount-1 {
+		t.Fatalf("expected physical deal in exchange phase, got %+v", dealt.View.Hand)
 	}
-	if startResult.View.Hand.WallRemaining != constant.WallSize-constant.HandSize*constant.SeatCount {
-		t.Fatalf("unexpected wall remaining %d", startResult.View.Hand.WallRemaining)
+	swapped, err := submitManager(t, manager, 100, tableId, 4, &value.ExchangeCommand{
+		HandId: preHandId, ViewSeq: dealt.View.Seq, Tiles: exchangeTilesForTest(t, dealt.View.Hand.MyTiles),
+	})
+	requireNoError(t, err)
+	if swapped.View.Hand.Phase != constant.HandPhaseDingque {
+		t.Fatalf("expected dingque phase, got %d", swapped.View.Hand.Phase)
 	}
 
-	dingqueResult, err := submitManager(t, manager, 100, tableId, 2, &value.DingqueCommand{
-		HandId: startResult.HandId,
+	dingqueResult, err := submitManager(t, manager, 100, tableId, 5, &value.DingqueCommand{
+		HandId: preHandId,
 		Suit:   constant.SuitWan,
 	})
 	requireNoError(t, err)
@@ -136,7 +157,7 @@ func TestManagerBotHandAndPendingLeaveClosesTable(t *testing.T) {
 		t.Fatalf("expected dingque accepted")
 	}
 
-	leaveResult, err := submitManager(t, manager, 100, tableId, 3, &value.LeaveSeatCommand{})
+	leaveResult, err := submitManager(t, manager, 100, tableId, 6, &value.LeaveSeatCommand{})
 	requireNoError(t, err)
 	if !leaveResult.Accepted || leaveResult.View == nil || leaveResult.View.Hand == nil {
 		t.Fatalf("unexpected leave result %+v", leaveResult)

@@ -2,7 +2,9 @@ package table
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"math/big"
 	"time"
 
 	"mahjong/src/domain/entity"
@@ -20,12 +22,14 @@ type Deps struct {
 	TickInterval time.Duration
 	LoadConfig   func() (*entity.TableConfig, error)
 	NewWall      func() (*entity.Wall, value.Error)
+	RollDice     func() ([2]int, value.Error)
 	NewTableId   func() string
 	NewHandId    func() string
 	NewStintId   func() string
 
 	Rules       rule.Engine
 	BotDecider  bot.Decider
+	BotAdvanced bool
 	BotProfiles *botprofile.Store
 	LoadUsers   func(ctx context.Context, userIds []int64) (map[int64]*entity.User, value.Error)
 
@@ -58,6 +62,19 @@ func (d Deps) withDefaults() Deps {
 				return nil, status_code.InternalError.WithError(err)
 			}
 			return wall, nil
+		}
+	}
+	if d.RollDice == nil {
+		d.RollDice = func() ([2]int, value.Error) {
+			var dice [2]int
+			for index := range dice {
+				value, err := rand.Int(rand.Reader, big.NewInt(6))
+				if err != nil {
+					return dice, status_code.InternalError.WithError(err)
+				}
+				dice[index] = int(value.Int64()) + 1
+			}
+			return dice, nil
 		}
 	}
 	if d.LoadConfig == nil {

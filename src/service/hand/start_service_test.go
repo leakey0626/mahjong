@@ -33,7 +33,7 @@ func TestStartHandDealsFourPlayers(t *testing.T) {
 	if got := current.Wall.Remaining(); got != constant.WallSize-constant.SeatCount*constant.HandSize {
 		t.Fatalf("wall remaining = %d, want %d", got, constant.WallSize-constant.SeatCount*constant.HandSize)
 	}
-	if got := current.DingqueDeadline; got != testNow+int64(f.table.Config.DingqueTimeoutSeconds) {
+	if got := current.DingqueDeadline; got != testNow+constant.DingqueTimeoutSeconds {
 		t.Fatalf("dingque deadline = %d", got)
 	}
 
@@ -124,6 +124,62 @@ func TestStartHandRotatesDealerOnNextHand(t *testing.T) {
 		t.Fatalf("second hand wall = %d", got)
 	}
 	requireCode(t, f.start.Start(f.table, "hand-3", testNow+3, f.rec), status_code.ActionNotAllowed)
+}
+
+func TestPhysicalOpeningCutsWallAndDealerJumpsTiles(t *testing.T) {
+	wall := entity.NewWall()
+	wall.ShuffleWith(29)
+	const dealer = 2
+	const handID = "physical-hand"
+	// 5+5 counts from seat 2 to seat 3, then skips five two-tile stacks.
+	const cut = 92
+	order := append([]entity.Tile(nil), wall.Tiles[cut:]...)
+	order = append(order, wall.Tiles[:cut]...)
+	f := newFixtureWithWall(t, func() (*entity.Wall, svchand.Error) { return wall, nil })
+	f.table.PreHand = &entity.PreHand{
+		HandId: handID, Stage: constant.PreHandDiceComplete, DealerSeat: dealer,
+		Rolls: []entity.DiceRoll{{SeatIndex: dealer, Stage: constant.PreHandRollExchange, Dice: [2]int{5, 5}}},
+	}
+	requireNoError(t, f.start.StartExchange(f.table, handID, testNow, f.rec))
+	current := f.table.Hand
+	if current.Phase != constant.HandPhaseExchange || current.DealerSeat != dealer || wall.Remaining() != 55 {
+		t.Fatalf("physical opening phase=%d dealer=%d wall=%d", current.Phase, current.DealerSeat, wall.Remaining())
+	}
+	if current.ExchangeDeadline != testNow+constant.ExchangeTimeoutSeconds {
+		t.Fatalf("exchange deadline = %d", current.ExchangeDeadline)
+	}
+	for offset := 0; offset < constant.SeatCount; offset++ {
+		seat := (dealer + offset) % constant.SeatCount
+		start := 4 * offset
+		want := append([]entity.Tile(nil), order[start:start+4]...)
+		want = append(want, order[start+16:start+20]...)
+		want = append(want, order[start+32:start+36]...)
+		want = append(want, order[48+offset])
+		if seat == dealer {
+			want = append(want, order[52])
+		}
+		entity.SortTiles(want)
+		if got := current.Players[seat].Tiles; !sameTiles(got, want) {
+			t.Fatalf("seat %d dealt tiles = %v, want %v", seat, got, want)
+		}
+	}
+	lastDrawn := current.Players[dealer].LastDrawn
+	if lastDrawn == nil || !lastDrawn.Equal(order[52]) {
+		t.Fatalf("dealer jump tile = %v, want %v", lastDrawn, order[52])
+	}
+	assertConservation(t, f.table)
+
+	for seat := 0; seat < constant.SeatCount; seat++ {
+		requireNoError(t, f.start.AutoExchange(f.table, seat, true, testNow, f.rec))
+	}
+	f.dingqueAll(t, testNow, constant.SuitWan)
+	if current.ActingSeat != dealer || len(current.Players[dealer].Tiles) != constant.HandSize+1 || wall.Remaining() != 55 {
+		t.Fatalf("first physical turn acting=%d dealer tiles=%d wall=%d", current.ActingSeat, len(current.Players[dealer].Tiles), wall.Remaining())
+	}
+	if count := f.rec.count(constant.EventKindTileDrawn); count != 0 {
+		t.Fatalf("first physical turn issued %d extra draws", count)
+	}
+	assertConservation(t, f.table)
 }
 
 func TestStartHandRejectsInvalidInputs(t *testing.T) {

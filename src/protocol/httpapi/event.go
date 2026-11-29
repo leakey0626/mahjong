@@ -70,8 +70,9 @@ type DingqueChosenPayload struct {
 
 // DingquePhaseEndedPayload 是定缺阶段结束事件。
 type DingquePhaseEndedPayload struct {
-	HandId        string `json:"hand_id"`
-	WallRemaining int    `json:"wall_remaining"`
+	HandId        string   `json:"hand_id"`
+	WallRemaining int      `json:"wall_remaining"`
+	Suits         [4]int64 `json:"suits"`
 }
 
 // TileDrawnPayload 是私有摸牌事件。
@@ -158,4 +159,33 @@ type HuDeclaredPayload struct {
 	Fans       []FanItemDTO `json:"fans"`
 	FanTotal   int64        `json:"fan_total"`
 	Multiplier int64        `json:"multiplier"`
+}
+
+// PlayerReadyPayload 是准备状态变化事件。
+type PlayerReadyPayload struct {
+	SeatIndex int `json:"seat_index"`
+}
+
+// DiceRolledPayload 是公开的双骰结果。
+type DiceRolledPayload struct {
+	HandId    string `json:"hand_id"`
+	SeatIndex int    `json:"seat_index"`
+	Stage     int64  `json:"stage"`
+	Round     int    `json:"round"`
+	Dice      [2]int `json:"dice"`
+	Forced    bool   `json:"forced"`
+}
+
+// ExchangeSelectedPayload 是三张牌已提交的公开事件。
+type ExchangeSelectedPayload struct {
+	HandId    string `json:"hand_id"`
+	SeatIndex int    `json:"seat_index"`
+	Forced    bool   `json:"forced"`
+}
+
+// ExchangeCompletedPayload 是三张牌交换完成事件。
+type ExchangeCompletedPayload struct {
+	HandId          string `json:"hand_id"`
+	Direction       int64  `json:"exchange_direction"`
+	DingqueDeadline int64  `json:"dingque_deadline"`
 }

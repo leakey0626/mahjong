@@ -8,6 +8,7 @@ type Seat struct {
 	IsBot        bool
 	Status       constant.SeatStatus
 	PendingLeave bool
+	Ready        bool
 	StintId      string
 	Entry        int64
 	Score        int64

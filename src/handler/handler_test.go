@@ -644,8 +644,8 @@ func TestSettlementsEndpoint(t *testing.T) {
 func TestSystemBotsEndpoint(t *testing.T) {
 	handler, store := newTestHandler(Deps{SystemBots: func() []*entity.SystemBot {
 		return []*entity.SystemBot{
-			{BotID: 1, Name: "小满", Avatar: "bot-1"},
-			{BotID: 2, Name: "阿竹", Avatar: "bot-2"},
+			{BotID: 1, Name: "团子", Avatar: "bot-1"},
+			{BotID: 2, Name: "猫咪", Avatar: "bot-2"},
 		}
 	}})
 	token := newToken(t, store, 7)
@@ -658,7 +658,7 @@ func TestSystemBotsEndpoint(t *testing.T) {
 		t.Fatalf("bots = %+v", resp.Bots)
 	}
 	if resp.Bots[0].BotId != 1 || resp.Bots[0].UserId != constant.BotUserIDBase+1 ||
-		resp.Bots[0].Name != "小满" || resp.Bots[0].Avatar != "bot-1" {
+		resp.Bots[0].Name != "团子" || resp.Bots[0].Avatar != "bot-1" {
 		t.Fatalf("bot = %+v", resp.Bots[0])
 	}
 }

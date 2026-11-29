@@ -115,12 +115,13 @@ func (m *Manager) Create(ctx context.Context, userId int64, options value.Create
 		rollback()
 		return nil, status_code.ActionNotAllowed.ToError("bots are disabled")
 	}
+	tableConfig := *cfg
 
 	now := m.now()
 	tableId := m.deps.NewTableId()
 	table := &entity.Table{
 		Id:         tableId,
-		Config:     cfg,
+		Config:     &tableConfig,
 		Status:     constant.TableStatusWaiting,
 		HostUserId: userId,
 		HostSeat:   0,

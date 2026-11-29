@@ -10,8 +10,9 @@ import (
 
 // Wall 是一局牌墙；牌墙内容与剩余顺序只对服务端可见。
 type Wall struct {
-	Tiles []Tile
-	next  int
+	Tiles     []Tile
+	next      int
+	tailDrawn int
 }
 
 // NewWall 按花色、点数顺序生成 108 张未洗牌的牌墙。
@@ -49,9 +50,23 @@ func (w *Wall) ShuffleWith(seed int64) {
 	})
 }
 
-// Draw 从牌墙取下一张牌。
+// Cut 将开门处移到牌墙前端，并保持牌墙环上的相邻顺序。已经摸过的牌墙不能切牌。
+func (w *Wall) Cut(offset int) bool {
+	if w == nil || w.next != 0 || w.tailDrawn != 0 || offset < 0 || offset >= len(w.Tiles) {
+		return false
+	}
+	if offset != 0 {
+		rotated := make([]Tile, len(w.Tiles))
+		n := copy(rotated, w.Tiles[offset:])
+		copy(rotated[n:], w.Tiles[:offset])
+		w.Tiles = rotated
+	}
+	return true
+}
+
+// Draw 从牌墙前端取下一张牌。
 func (w *Wall) Draw() (Tile, bool) {
-	if w == nil || w.next >= len(w.Tiles) {
+	if w.Empty() {
 		return Tile{}, false
 	}
 	tile := w.Tiles[w.next]
@@ -59,12 +74,32 @@ func (w *Wall) Draw() (Tile, bool) {
 	return tile, true
 }
 
+// DrawBatch 从牌墙前端连续取 count 张牌。张数不足时不消耗牌墙。
+func (w *Wall) DrawBatch(count int) ([]Tile, bool) {
+	if count <= 0 || count > w.Remaining() {
+		return nil, false
+	}
+	end := w.next + count
+	tiles := append([]Tile(nil), w.Tiles[w.next:end]...)
+	w.next = end
+	return tiles, true
+}
+
+// DrawReplacement 从牌墙尾端取一张杠后补牌。
+func (w *Wall) DrawReplacement() (Tile, bool) {
+	if w.Empty() {
+		return Tile{}, false
+	}
+	w.tailDrawn++
+	return w.Tiles[len(w.Tiles)-w.tailDrawn], true
+}
+
 // Remaining 返回牌墙剩余张数。
 func (w *Wall) Remaining() int {
 	if w == nil {
 		return 0
 	}
-	return len(w.Tiles) - w.next
+	return len(w.Tiles) - w.next - w.tailDrawn
 }
 
 // Empty 报告牌墙是否已摸尽。

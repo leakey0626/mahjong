@@ -43,7 +43,7 @@ func (s *Sichuan) ClaimOptions(table *entity.Table, hand *entity.Hand, seat int,
 			Multiplier: win.Multiplier,
 		})
 	}
-	if input.RobKong {
+	if input.RobKong || (hand.Wall != nil && hand.Wall.Empty()) {
 		return options
 	}
 

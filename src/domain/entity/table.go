@@ -4,9 +4,6 @@ import "mahjong/src/constant"
 
 // TableConfig 是创建牌桌时快照的运行参数。
 type TableConfig struct {
-	ActionTimeoutSeconds           int  `json:"action_timeout_seconds"`
-	DingqueTimeoutSeconds          int  `json:"dingque_timeout_seconds"`
-	AutoStartDelaySeconds          int  `json:"auto_start_delay_seconds"`
 	DisconnectLeaveSeconds         int  `json:"disconnect_leave_seconds"`
 	PendingLeaveActionDelaySeconds int  `json:"pending_leave_action_delay_seconds"`
 	DisconnectScanIntervalSeconds  int  `json:"disconnect_scan_interval_seconds"`
@@ -22,8 +19,14 @@ type Table struct {
 	HostSeat   int
 	Seats      [constant.SeatCount]*Seat
 	Hand       *Hand
+	PreHand    *PreHand
 	DealerSeat int
 	CreatedAt  int64
+}
+
+// PreHandActive 报告准备完成但新一手尚未发牌。
+func (t *Table) PreHandActive() bool {
+	return t.PreHand != nil && (t.Hand == nil || t.Hand.Id != t.PreHand.HandId)
 }
 
 // SeatAt 返回指定座位，座位越界时返回 nil。

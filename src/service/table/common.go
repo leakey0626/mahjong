@@ -32,6 +32,9 @@ type internalEvent struct {
 	phase    constant.HandPhase
 	seat     int
 	turnSeq  int64
+	task     bot.TaskKind
+	windowId string
+	deadline int64
 	decision bot.Decision
 	err      error
 }

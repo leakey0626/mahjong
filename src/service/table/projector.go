@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"slices"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
@@ -39,6 +40,10 @@ func (p *Projector) Project(
 ) *value.TableView {
 	users := p.loadViewUsers(ctx, table)
 	viewerSeat := table.SeatOf(viewerId)
+	privateSeat := -1
+	if player := table.Hand.PlayerAt(viewerSeat); player != nil && player.UserId == viewerId {
+		privateSeat = viewerSeat
+	}
 
 	seats := make([]value.SeatView, 0, constant.SeatCount)
 	for seat := 0; seat < constant.SeatCount; seat++ {
@@ -51,11 +56,12 @@ func (p *Projector) Project(
 			view.UserId = current.UserId
 			view.IsBot = current.IsBot
 			view.PendingLeave = current.PendingLeave
+			view.Ready = current.IsBot || current.Ready
 			view.Status = constant.SeatStatusActive
 			view.SessionDelta = current.Score
 			view.Nickname, view.Avatar = p.identity(current.UserId, current.IsBot, users)
-			if player := table.Hand.PlayerAt(seat); player != nil && player.UserId == current.UserId && player.HasDingque {
-				view.DingqueSuit = player.DingqueSuit
+			if player := table.Hand.PlayerAt(seat); !table.PreHandActive() && player != nil && player.UserId == current.UserId && player.HasDingque {
+				view.DingqueSuit = value.ProjectDingqueSuit(table.Hand, seat, privateSeat)
 				view.HasDingque = true
 			}
 		}
@@ -66,9 +72,18 @@ func (p *Projector) Project(
 	var handView *value.HandView
 	if current := table.Hand; current != nil {
 		phase = current.Phase
-		handView = p.projectHand(current, viewerSeat, users, settlement)
+		handView = p.projectHand(current, privateSeat, users, settlement)
 	}
 
+	if table.PreHandActive() && handView != nil {
+		handView.MyTiles = nil
+		handView.MyDrawnTile = nil
+		handView.MyExchangeTiles = nil
+		handView.MyReceivedTiles = nil
+		for index := range handView.Players {
+			handView.Players[index].RevealedTiles = nil
+		}
+	}
 	return &value.TableView{
 		Seq:            seq,
 		NextCommandSeq: nextCommandSeq,
@@ -81,11 +96,28 @@ func (p *Projector) Project(
 		MySeat:         viewerSeat,
 		Seats:          seats,
 		Hand:           handView,
+		PreHand:        projectPreHand(table.PreHand),
 		TableEnded:     closed,
 		Config:         table.Config,
 		MyCoins:        myCoins,
-		Events:         p.filterEvents(events, viewerSeat),
+		Events:         p.filterEvents(events, viewerId, privateSeat, table.Hand),
 	}
+}
+
+func projectPreHand(current *entity.PreHand) *value.PreHandView {
+	if current == nil {
+		return nil
+	}
+	view := &value.PreHandView{
+		HandId: current.HandId, Stage: current.Stage, DealerSeat: current.DealerSeat,
+		RollingSeat: current.RollingSeat, Round: current.Round, Deadline: current.Deadline,
+		Rolls: append([]entity.DiceRoll(nil), current.Rolls...),
+	}
+	if current.Stage == constant.PreHandDiceComplete {
+		direction := current.ExchangeDirection
+		view.ExchangeDirection = &direction
+	}
+	return view
 }
 
 func (p *Projector) projectHand(
@@ -95,15 +127,15 @@ func (p *Projector) projectHand(
 	settlement *value.Settlement,
 ) *value.HandView {
 	view := &value.HandView{
-		HandId:          current.Id,
-		Phase:           current.Phase,
-		DealerSeat:      current.DealerSeat,
-		ActingSeat:      current.ActingSeat,
-		Deadline:        current.Deadline,
-		DingqueDeadline: current.DingqueDeadline,
-		WallRemaining:   current.Wall.Remaining(),
-		Settlement:      settlement,
-		Players:         make([]value.HandPlayerView, 0, constant.SeatCount),
+		HandId:           current.Id,
+		Phase:            current.Phase,
+		DealerSeat:       current.DealerSeat,
+		ActingSeat:       current.ActingSeat,
+		DingqueDeadline:  current.DingqueDeadline,
+		ExchangeDeadline: current.ExchangeDeadline,
+		WallRemaining:    current.Wall.Remaining(),
+		Settlement:       settlement,
+		Players:          make([]value.HandPlayerView, 0, constant.SeatCount),
 	}
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		view.Discards[seat] = append([]entity.Tile{}, current.Discards[seat]...)
@@ -119,16 +151,20 @@ func (p *Projector) projectHand(
 	if viewerSeat >= 0 {
 		if player := current.PlayerAt(viewerSeat); player != nil {
 			view.MyTiles = append([]entity.Tile{}, player.Tiles...)
+			view.MyExchangeTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
+			view.MyReceivedTiles = append([]entity.Tile(nil), player.ReceivedTiles...)
 			if player.LastDrawn != nil {
 				drawn := *player.LastDrawn
 				view.MyDrawnTile = &drawn
 			}
 		}
-		if viewerSeat == current.ActingSeat {
+		if current.Phase == constant.HandPhasePlaying && viewerSeat == current.ActingSeat {
+			view.Deadline = current.Deadline
 			view.TurnOptions = append([]value.ClaimOption(nil), current.TurnOptions...)
+			view.TurnOptionsDeadline = current.TurnOptionsDeadline
 		}
 	}
-	view.Wins = copyWins(current.Wins)
+	view.Wins = value.ProjectWins(current, viewerSeat)
 	view.Scoreboard = projectScoreboard(current, settlement)
 	view.ClaimWindow = projectClaimWindow(current, viewerSeat)
 
@@ -138,10 +174,6 @@ func (p *Projector) projectHand(
 			continue
 		}
 		nickname, avatar := p.identity(player.UserId, player.IsBot, users)
-		dingque := constant.Suit(-1)
-		if player.HasDingque {
-			dingque = player.DingqueSuit
-		}
 		melds := make([]value.MeldView, 0, len(player.Melds))
 		for _, meld := range player.Melds {
 			melds = append(melds, value.MeldView{
@@ -150,10 +182,6 @@ func (p *Projector) projectHand(
 				FromSeat: meld.FromSeat,
 			})
 		}
-		var revealed []entity.Tile
-		if player.Won || current.Phase == constant.HandPhaseEnded {
-			revealed = append([]entity.Tile{}, player.Tiles...)
-		}
 		view.Players = append(view.Players, value.HandPlayerView{
 			SeatIndex:     seat,
 			UserId:        player.UserId,
@@ -161,30 +189,17 @@ func (p *Projector) projectHand(
 			Avatar:        avatar,
 			IsBot:         player.IsBot,
 			TileCount:     len(player.Tiles),
-			DingqueSuit:   dingque,
+			DingqueSuit:   value.ProjectDingqueSuit(current, seat, viewerSeat),
 			HasDingque:    player.HasDingque,
+			HasExchanged:  len(player.ExchangeTiles) == constant.ExchangeTileCount,
 			IsDealer:      seat == current.DealerSeat,
 			IsActing:      seat == current.ActingSeat,
 			IsWon:         player.Won,
 			Melds:         melds,
-			RevealedTiles: revealed,
+			RevealedTiles: value.ProjectRevealedTiles(current, seat),
 		})
 	}
 	return view
-}
-
-func copyWins(wins []entity.Win) []value.Win {
-	if len(wins) == 0 {
-		return nil
-	}
-	copied := make([]value.Win, 0, len(wins))
-	for _, win := range wins {
-		current := win
-		current.Fans = append([]value.FanItem(nil), win.Fans...)
-		current.Payers = append([]int(nil), win.Payers...)
-		copied = append(copied, current)
-	}
-	return copied
 }
 
 func projectScoreboard(current *entity.Hand, settlement *value.Settlement) []value.ScoreboardEntry {
@@ -201,13 +216,8 @@ func projectScoreboard(current *entity.Hand, settlement *value.Settlement) []val
 		}
 		return entries
 	}
-	for _, transfer := range current.ScoreLedger {
-		if transfer.FromSeat >= 0 && transfer.FromSeat < constant.SeatCount {
-			entries[transfer.FromSeat].Delta -= transfer.Amount
-		}
-		if transfer.ToSeat >= 0 && transfer.ToSeat < constant.SeatCount {
-			entries[transfer.ToSeat].Delta += transfer.Amount
-		}
+	for seat, delta := range value.ProjectScoreDeltas(current) {
+		entries[seat].Delta = delta
 	}
 	return entries
 }
@@ -224,7 +234,6 @@ func projectClaimWindow(current *entity.Hand, viewerSeat int) *value.ClaimWindow
 		Tile:     window.Tile,
 		TurnSeq:  window.TurnSeq,
 		RobKong:  window.RobKong,
-		Deadline: window.Deadline,
 	}
 	if viewerSeat < 0 {
 		return view
@@ -239,23 +248,50 @@ func projectClaimWindow(current *entity.Hand, viewerSeat int) *value.ClaimWindow
 			continue
 		}
 		view.Options = append([]value.ClaimOption(nil), window.Options[viewerSeat]...)
+		if len(view.Options) > 0 {
+			view.Deadline = window.Deadline
+		}
 		break
 	}
 	return view
 }
 
-func (p *Projector) filterEvents(events []value.Event, viewerSeat int) []value.Event {
+func (p *Projector) filterEvents(events []value.Event, viewerId int64, viewerSeat int, hand *entity.Hand) []value.Event {
 	filtered := make([]value.Event, 0, len(events))
 	for _, event := range events {
 		switch payload := event.Payload.(type) {
 		case *value.TilesDealtEvent:
-			if payload.SeatIndex != viewerSeat {
+			if viewerId <= 0 || payload.OwnerUserId != viewerId {
 				continue
 			}
 		case *value.TileDrawnEvent:
-			if payload.SeatIndex != viewerSeat {
+			if viewerId <= 0 || payload.OwnerUserId != viewerId {
 				continue
 			}
+		case *value.DingqueChosenEvent:
+			if viewerId <= 0 || payload.OwnerUserId != viewerId {
+				public := *payload
+				public.Suit = constant.Suit(-1)
+				event.Payload = &public
+			}
+		case *value.HuDeclaredEvent:
+			if hand != nil && hand.Id == payload.HandId && hand.Phase != constant.HandPhaseEnded && payload.SeatIndex != viewerSeat {
+				public := *payload
+				public.Fans = nil
+				public.FanTotal = 0
+				public.Multiplier = 0
+				event.Payload = &public
+			}
+		case *value.TurnStartedEvent:
+			if hand == nil || hand.Id != payload.HandId || payload.SeatIndex != viewerSeat {
+				public := *payload
+				public.Deadline = 0
+				event.Payload = &public
+			}
+		case *value.ClaimWindowStartedEvent:
+			public := *payload
+			public.Deadline = 0
+			event.Payload = &public
 		}
 		filtered = append(filtered, event)
 	}
@@ -268,6 +304,12 @@ func (p *Projector) loadViewUsers(ctx context.Context, table *entity.Table) map[
 		current := table.Seats[seat]
 		if current.Occupied() && !current.IsBot {
 			ids = append(ids, current.UserId)
+		}
+	}
+	for seat := 0; seat < constant.SeatCount; seat++ {
+		player := table.Hand.PlayerAt(seat)
+		if player != nil && player.UserId > 0 && !player.IsBot && !slices.Contains(ids, player.UserId) {
+			ids = append(ids, player.UserId)
 		}
 	}
 	if len(ids) == 0 || p.loadUsers == nil {

@@ -29,6 +29,19 @@ func toEventPayload(payload value.EventPayload) any {
 		return httpapi.TableEndedPayload{}
 	case *value.HostChangedEvent:
 		return httpapi.HostChangedPayload{SeatIndex: current.SeatIndex, UserId: current.UserId}
+	case *value.PlayerReadyEvent:
+		return httpapi.PlayerReadyPayload{SeatIndex: current.SeatIndex}
+	case *value.DiceRolledEvent:
+		return httpapi.DiceRolledPayload{
+			HandId: current.HandId, SeatIndex: current.SeatIndex, Stage: int64(current.Stage),
+			Round: current.Round, Dice: current.Dice, Forced: current.Forced,
+		}
+	case *value.ExchangeSelectedEvent:
+		return httpapi.ExchangeSelectedPayload{HandId: current.HandId, SeatIndex: current.SeatIndex, Forced: current.Forced}
+	case *value.ExchangeCompletedEvent:
+		return httpapi.ExchangeCompletedPayload{
+			HandId: current.HandId, Direction: int64(current.Direction), DingqueDeadline: current.DingqueDeadline,
+		}
 	case *value.HandStartedEvent:
 		return httpapi.HandStartedPayload{
 			HandId:          current.HandId,
@@ -51,7 +64,11 @@ func toEventPayload(payload value.EventPayload) any {
 			Forced:    current.Forced,
 		}
 	case *value.DingquePhaseEndedEvent:
-		return httpapi.DingquePhaseEndedPayload{HandId: current.HandId, WallRemaining: current.WallRemaining}
+		result := httpapi.DingquePhaseEndedPayload{HandId: current.HandId, WallRemaining: current.WallRemaining}
+		for seat, suit := range current.Suits {
+			result.Suits[seat] = int64(suit)
+		}
+		return result
 	case *value.TileDrawnEvent:
 		return httpapi.TileDrawnPayload{
 			HandId:        current.HandId,

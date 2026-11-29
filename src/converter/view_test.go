@@ -9,6 +9,16 @@ import (
 	"mahjong/src/protocol/httpapi"
 )
 
+func TestTableViewAdvertisesFixedTiming(t *testing.T) {
+	view := ToTableView(&value.TableView{Config: &entity.TableConfig{}})
+	config := view.Config
+	if config.DiceTimeoutSeconds != 15 || config.ExchangeTimeoutSeconds != 60 ||
+		config.DingqueTimeoutSeconds != 30 || config.ActionTimeoutSeconds != 60 ||
+		config.ClaimTimeoutSeconds != 30 {
+		t.Fatalf("unexpected table timing: %+v", config)
+	}
+}
+
 func TestToTableViewClaimDetails(t *testing.T) {
 	tile := entity.Tile{Suit: constant.SuitTiao, Rank: 5}
 	view := &value.TableView{

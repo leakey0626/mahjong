@@ -7,7 +7,7 @@ import (
 	"mahjong/src/kit/status_code"
 )
 
-// StartService 负责创建一手牌、发牌并进入定缺阶段。
+// StartService 负责发牌与开局的换三张。
 type StartService struct {
 	newWall func() (*entity.Wall, Error)
 }
@@ -17,8 +17,21 @@ func NewStartService(newWall func() (*entity.Wall, Error)) *StartService {
 	return &StartService{newWall: newWall}
 }
 
-// Start 在四个座位齐人的牌桌上开启一手新牌，并机械轮转庄家。
+// Start 供独立的牌局服务调用者直接发牌定缺。
 func (s *StartService) Start(table *entity.Table, handId string, now int64, emit Emitter) Error {
+	return s.start(table, handId, now, emit, nil)
+}
+
+// StartExchange 使用已完成并确定庄家的掷骰状态发牌。
+func (s *StartService) StartExchange(table *entity.Table, handId string, now int64, emit Emitter) Error {
+	if table == nil || !table.PreHandActive() || table.PreHand.Stage != constant.PreHandDiceComplete ||
+		table.PreHand.HandId != handId || len(table.PreHand.Rolls) == 0 {
+		return status_code.ActionNotAllowed.ToError("dice rolls not complete")
+	}
+	return s.start(table, handId, now, emit, table.PreHand)
+}
+
+func (s *StartService) start(table *entity.Table, handId string, now int64, emit Emitter, preparation *entity.PreHand) Error {
 	if table == nil || table.Config == nil || handId == "" {
 		return status_code.ParamInvalid.ToError("invalid start hand param")
 	}
@@ -38,10 +51,15 @@ func (s *StartService) Start(table *entity.Table, handId string, now int64, emit
 	}
 
 	dealer := table.DealerSeat
-	if table.Hand != nil {
+	if preparation != nil {
+		dealer = preparation.DealerSeat
+	} else if table.Hand != nil {
 		if next := table.NextOccupiedSeat(table.DealerSeat); next >= 0 {
 			dealer = next
 		}
+	}
+	if dealer < 0 || dealer >= constant.SeatCount {
+		return status_code.InternalError.ToError("invalid dealer seat")
 	}
 
 	players := make(map[int]*entity.HandPlayer, constant.SeatCount)
@@ -53,31 +71,37 @@ func (s *StartService) Start(table *entity.Table, handId string, now int64, emit
 			Tiles:  make([]entity.Tile, 0, constant.HandSize),
 		}
 	}
-	for round := 0; round < constant.HandSize; round++ {
-		for seat := 0; seat < constant.SeatCount; seat++ {
-			tile, ok := wall.Draw()
-			if !ok {
-				return status_code.InternalError.ToError("wall exhausted while dealing")
-			}
-			players[seat].Tiles = append(players[seat].Tiles, tile)
+	if preparation != nil {
+		dice := preparation.Rolls[len(preparation.Rolls)-1].Dice
+		if err := cutPhysicalWall(wall, dealer, dice); err != nil {
+			return err
 		}
+	}
+	if err := dealHands(wall, dealer, players, preparation != nil); err != nil {
+		return err
 	}
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		entity.SortTiles(players[seat].Tiles)
 	}
 
-	dingqueDeadline := deadlineAfter(now, table.Config.DingqueTimeoutSeconds)
-	table.Hand = &entity.Hand{
+	current := &entity.Hand{
 		Id:              handId,
 		Phase:           constant.HandPhaseDingque,
 		Wall:            wall,
 		DealerSeat:      dealer,
 		ActingSeat:      -1,
 		AfterKongSeat:   -1,
-		DingqueDeadline: dingqueDeadline,
+		DingqueDeadline: deadlineAfter(now, constant.DingqueTimeoutSeconds),
 		Players:         players,
 		StartTime:       now,
 	}
+	if preparation != nil {
+		current.Phase = constant.HandPhaseExchange
+		current.DingqueDeadline = 0
+		current.ExchangeDeadline = deadlineAfter(now, constant.ExchangeTimeoutSeconds)
+		current.ExchangeDirection = preparation.ExchangeDirection
+	}
+	table.Hand = current
 	table.Status = constant.TableStatusRunning
 	table.DealerSeat = dealer
 
@@ -86,13 +110,14 @@ func (s *StartService) Start(table *entity.Table, handId string, now int64, emit
 		DealerSeat:      dealer,
 		HandSize:        constant.HandSize,
 		WallRemaining:   wall.Remaining(),
-		DingqueDeadline: dingqueDeadline,
+		DingqueDeadline: current.DingqueDeadline,
 	})
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		emit.Emit(constant.EventKindTilesDealt, &value.TilesDealtEvent{
-			HandId:    handId,
-			SeatIndex: seat,
-			Tiles:     append([]entity.Tile(nil), players[seat].Tiles...),
+			HandId:      handId,
+			SeatIndex:   seat,
+			OwnerUserId: players[seat].UserId,
+			Tiles:       append([]entity.Tile(nil), players[seat].Tiles...),
 		})
 	}
 	return nil

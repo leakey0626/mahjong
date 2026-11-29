@@ -85,10 +85,12 @@ func (m *Module) Init() error {
 	}
 	reconcileOpenStints(ctx, bundle.Core)
 
+	rules := rule.NewSichuan()
 	manager := table.NewManager(table.Deps{
 		LoadConfig:  settings.Load,
-		Rules:       rule.NewSichuan(),
-		BotDecider:  bot.NewStub(),
+		Rules:       rules,
+		BotDecider:  bot.NewEngine(rules, bot.DefaultConfig()),
+		BotAdvanced: true,
 		BotProfiles: bundle.Profiles,
 		LoadUsers:   bundle.Core.Users().MGetByIds,
 		CreateStint: bundle.Core.Txn().CreateStint,

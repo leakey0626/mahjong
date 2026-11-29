@@ -79,13 +79,15 @@
 | rank | 1–9 |
 | table.status | 1 waiting、2 running |
 | seat.status | 0 empty、1 active |
-| hand.phase | 1 dingque、2 playing、3 claiming、4 ended |
+| hand.phase | 1 dingque、2 playing、3 claiming、4 ended、5 exchange |
+| prehand.stage | 1 掷骰定庄、2 庄家掷骰定换牌方向、3 掷骰完成 |
+| exchange_direction | 0 对家、1 下家（座位 +1）、2 上家（座位 +3） |
 | hand 结束原因 | 1 牌墙摸完、2 收桌、3 三家胡 |
 | claim_kind | 1 碰、2 直杠、3 胡、4 过、5 暗杠、6 补杠 |
 | meld.kind | 1 碰、2 明杠、3 暗杠、4 补杠 |
 | 积分项 kind | 1 直杠、2 补杠、3 暗杠、4 点炮胡、5 自摸、6 查大叫、7 查花猪 |
-| 命令 kind | 1 入座、2 离座、3 开手、4 定缺、5 出牌、6 收桌、7 添加机器人、8 移除机器人、9 鸣牌、10 过牌 |
-| 事件 kind | 1 桌创建、2 入座、3 待离开、4 离座、5 收桌、6 host 转移；20 开手、21 发牌（私有）、22 定缺、23 定缺结束、24 摸牌（私有）、25 出牌、26 回合开始、27 手牌结束、28 结算落库完成、29 鸣牌窗口开始、30 鸣牌结果、31 副露形成、32 胡牌 |
+| 命令 kind | 1 入座、2 离座、3 准备、4 定缺、5 出牌、6 收桌、7 添加机器人、8 移除机器人、9 鸣牌、10 过牌、11 掷骰、12 换三张 |
+| 事件 kind | 1 桌创建、2 入座、3 待离开、4 离座、5 收桌、6 host 转移、7 准备；20 开手、21 发牌（私有）、22 定缺、23 定缺结束、24 摸牌（私有）、25 出牌、26 回合开始、27 手牌结束、28 结算落库完成、29 鸣牌窗口开始、30 鸣牌结果、31 副露形成、32 胡牌、33 掷骰、34 确认换牌、35 完成换牌 |
 
 ## 5. 端点
 
@@ -119,7 +121,7 @@
 
 ### POST /tables
 
-需鉴权。请求 `{"bot_count":0..3}`（可省略/空 body）。返回 `{base_resp, view}`，`view` 为新牌桌视图，本人自动坐 0 号位；`bot_count` 只对开启机器人的配置生效。
+需鉴权。请求 `{"bot_count":0..3}`（字段及请求体可省略）。返回 `{base_resp, view}`，本人自动坐 0 号位。启用机器人时可预填机器人座位。各桌统一使用服务端固定时限。
 
 ### GET /tables
 
@@ -139,7 +141,7 @@
 需鉴权。返回系统机器人档案，供开桌/添加机器人选择：
 
 ```json
-{"base_resp":{...},"bots":[{"bot_id":1,"user_id":1000000000001,"name":"小满","avatar":"bot-1"}]}
+{"base_resp":{...},"bots":[{"bot_id":1,"user_id":1000000000001,"name":"团子","avatar":"bot-1"}]}
 ```
 
 机器人账号不使用 `users` 表，`user_id = 1000000000000 + bot_id`。
@@ -161,7 +163,8 @@
   "bot_id": 1,
   "claim_kind": 3,
   "from_seat": 2,
-  "window_id": "h1-1-1"
+  "window_id": "h1-1-1",
+  "tiles": [{"suit":1,"rank":2},{"suit":1,"rank":3},{"suit":1,"rank":7}]
 }
 ```
 
@@ -171,14 +174,16 @@
 |---|---|---|---|
 | 1 | 入座 | `table_id` | `seat_index`（省略则选第一个空位）；一人只能在一桌 |
 | 2 | 离座 | — | 手内离座转 `pending_leave`，本手结束释放 |
-| 3 | 开手 | — | 仅 host，等待中的牌桌 |
+| 3 | 准备 | — | 入座真人在等待或结算后使用。四席准备完成才进入掷骰，机器人自动准备 |
 | 4 | 定缺 | `dingque_suit` | `hand_id` |
 | 5 | 出牌 | `tile` | `hand_id`、`view_seq` |
 | 6 | 收桌 | — | 仅 host；进行中的手会按“收桌”结算 |
 | 7 | 添加机器人 | `bot_id` | 仅 host |
 | 8 | 移除机器人 | `seat_index` | 仅 host |
 | 9 | 鸣牌 | `tile`、`claim_kind` | `hand_id`、`window_id`（响应鸣牌窗口时必填）、`view_seq`、`from_seat`（-1 表示自摸/暗杠/补杠） |
-| 10 | 过牌 | — | `hand_id`、`window_id`、`view_seq` |
+| 10 | 过牌 | `hand_id`、`view_seq` | 响应鸣牌窗口时携带 `window_id`。自己回合放弃自摸和杠时留空，仍处于原出牌回合 |
+| 11 | 掷骰 | `hand_id`、`view_seq` | 使用 `prehand.hand_id`。只能由 `rolling_seat` 提交，骰点由服务端产生 |
+| 12 | 换三张 | `hand_id`、`view_seq`、`tiles` | 提交同花色的三张手牌。重复牌面按实际持有的张数校验 |
 
 自己回合的自摸/暗杠/补杠同样走 kind 9，`window_id` 留空。`claim_kind=4`（过）请使用 kind 10。
 
@@ -259,25 +264,36 @@
 | `status` / `phase` | 桌状态 / 当前手牌阶段 |
 | `host_seat` / `host_user_id` | 桌主；无主时为 -1 / 0 |
 | `my_seat` | 本人座位；旁观或大厅为 -1 |
-| `seats[4]` | 座位公开信息：`seat_index,user_id,nickname,avatar,is_bot,pending_leave,status,dingque_suit,has_dingque,session_delta` |
+| `seats[4]` | 座位公开信息：`seat_index,user_id,nickname,avatar,is_bot,pending_leave,ready,status,dingque_suit,has_dingque,session_delta` |
 | `hand` | 进行中或刚结束的手牌；等待中为 null |
+| `prehand` | 正在准备或已发牌手的公开掷骰状态。不存在时省略 |
 | `table_ended` | 牌桌已关闭 |
 | `config` | 建桌时快照的超时配置 |
 | `my_coins` | 本人金币；仅本人且已产生过落库结算时出现（`omitempty`） |
 | `events` | `sinceSeq` 之后、对本人可见的事件（见下） |
 
 - `session_delta`：该座位在本桌的累计净分（含机器人，公开，可负）。
-- `hand.scoreboard`：本手实时分数（尚未落库），与 `session_delta` 的“本桌累计”不同。
-- `hand.settlement`：本手最终结算，含每人 `delta_coins`、番型明细、查叫/查花猪明细。
-- 私有事件（21 发牌、24 摸牌）只发给本人，因此不同观察者的 `events` 不同、序号会出现空洞。
+- `hand.scoreboard` 在本手进行中只汇总公开杠分，结算后显示本手净分。`seats[].session_delta` 是本桌累计净分。
+- `hand.settlement` 是本手最终结算，含每人 `delta_coins`、番型明细、查叫和查花猪明细。结算详情使用 `hand.players` 中的本手玩家，即使本手结束后座位已经换人。
+- 私有事件（21 发牌、24 摸牌）只发给事件发生时的持牌账号。补位玩家不能读取前任的私有事件，因此不同观察者的 `events` 序号可能有空洞。
 - `snapshot=1` 或 `sinceSeq >= view.seq` 时 `events` 为空数组。
 
 `hand` 中的可见性规则：
 
-- `turn_options` 只对当前行动者可见。
-- `claim_window` 对所有人可见；`claim_window.options` 只对本人且尚未响应时填充；`responded`/`my_response` 为本人视角。
-- `wins`、`melds`、`is_won`、`scoreboard` 公开；`revealed_tiles` 仅在已胡或本手结束时填充。
+- `turn_options`、对应的 `turn_options_deadline` 和出牌 `deadline` 只对当前行动者可见。自摸和杠选项在回合开始后 30 秒过期，出牌仍按开始后 60 秒的期限执行。回合开始事件只附带本人出牌时限。
+- `claim_window` 公开来源和牌面。只有能鸣牌且尚未响应的玩家会收到 `options` 和非零 `deadline`。`responded` 和 `my_response` 为本人视角。鸣牌开始事件的 `deadline` 对所有观察者为 0。
+- 换三张期间 `exchange_deadline` 给出截止时间，`players[].has_exchanged` 标记各席是否提交。只有本人视图包含 `my_exchange_tiles` 和 `my_received_tiles`，换入牌在四席全部提交后同时生效。
+- 定缺期间 `has_dingque` 公开，`dingque_suit` 只对选牌者本人可见。对其他人，事件 22 的 `suit` 为 `-1`。四席定缺全部完成后，事件 23 的 `suits` 按绝对座位顺序公布四席的花色，快照也同步公开。
+- `melds`、`is_won` 和 `wins[].tile` 公开。本手进行时，其他玩家的 `wins` 和 `HuDeclared` 事件只公开胡牌事实，不带实际番型、总番或倍数，`wins` 也不提供付款座位。本手结束后提供完整结算。
+- `revealed_tiles` 在本手结算后填充。点炮胡和抢杠胡的胡牌张追加在本人的亮牌末尾，自摸牌已经在手牌里。开始下一手掷骰时，旧手的结算仍可用，旧手的牌面从视图清除。
+- 牌墙摸尽后，最后一次弃牌只允许胡。无人胡时直接进入荒庄结算。
 - `my_tiles` / `my_drawn_tile` 只含本人手牌。
+
+`prehand` 包含 `hand_id`、`stage`、`dealer_seat`、`rolling_seat`、`round`、`deadline`、`rolls` 和完成后才有的 `exchange_direction`。每条 `rolls` 记录包含 `seat_index`、`stage`、`round`、`dice`。当它的 `hand_id` 与 `hand.hand_id` 不同或当前没有 `hand` 时，表示新一手尚未发牌，上一手结算仍可查。第一手同分重掷轮次从 1 递增，换牌掷骰用轮次 0。
+
+换牌方向由两颗骰子的总点数决定。1、3、7、11 与对家互换（`exchange_direction=0`），2、6、10 顺时针给右家（`1`），4、8、12 逆时针给左家（`2`）。总数为 5 或 9 时，本次点数仍追加到 `rolls`，保持换牌掷骰阶段和原庄家，重置 15 秒期限，待庄家再掷两颗骰子。成功确定换牌方向的那一组骰子共同用于开牌墙。
+
+准备阶段等四席确认，无倒计时。每次掷骰 15 秒，换三张 60 秒，定缺 30 秒，每次出牌 60 秒，鸣牌确认 30 秒。各桌使用同一组固定时限，`view.config` 内的时长为只读。掷骰、换牌、定缺、出牌超时由服务端代办，鸣牌超时按过处理。
 
 ### 大厅视图
 

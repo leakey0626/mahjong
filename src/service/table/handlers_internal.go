@@ -36,9 +36,6 @@ func (a *Actor) handleTick(ctx context.Context) {
 		return
 	}
 	a.afterMutation(ctx, now)
-	if a.autoStartIfDue(now) {
-		a.afterMutation(ctx, now)
-	}
 }
 
 func (a *Actor) applyTimeouts(ctx context.Context, now int64) {
@@ -80,7 +77,7 @@ func (a *Actor) applyTimeouts(ctx context.Context, now int64) {
 			}
 			return
 		}
-		if now >= current.Deadline {
+		if now >= current.Deadline || (current.TurnOptionsDeadline > 0 && now >= current.TurnOptionsDeadline) {
 			if err := a.actions.ActionTimeout(a.table, now, a); err != nil {
 				log.CtxErrorFmt(ctx, "auto action timeout table %s: %v", a.table.Id, err)
 			}
@@ -144,7 +141,7 @@ func (a *Actor) markPendingLeave(ctx context.Context, seatIndex int, now int64) 
 	if wasHost {
 		a.transferHost()
 	}
-	if a.table.Hand != nil && a.table.Hand.Phase != constant.HandPhaseEnded {
+	if a.handActive() {
 		return
 	}
 	if err := a.releaseSeat(ctx, seatIndex, now); err != nil {
@@ -158,7 +155,7 @@ func (a *Actor) afterMutation(ctx context.Context, now int64) {
 		return
 	}
 	a.captureSettlement(ctx, now)
-	if current := a.table.Hand; current == nil || current.Phase == constant.HandPhaseEnded {
+	if !a.handActive() {
 		a.botPending = make(map[string]struct{})
 		a.releasePendingLeaves(ctx, now)
 	}
@@ -166,14 +163,20 @@ func (a *Actor) afterMutation(ctx context.Context, now int64) {
 		return
 	}
 	if current := a.table.Hand; current != nil && current.Phase == constant.HandPhaseClaiming {
-		if err := a.actions.AutoPassInactive(a.table, now, a); err != nil {
+		var err error
+		if a.deps.BotAdvanced {
+			err = a.actions.AutoPassInactiveSeats(a.table, now, a, false)
+		} else {
+			err = a.actions.AutoPassInactive(a.table, now, a)
+		}
+		if err != nil {
 			log.CtxErrorFmt(ctx, "auto pass inactive table %s: %v", a.table.Id, err)
 		}
 		if a.closed {
 			return
 		}
 	}
-	a.refreshAutoStart(now)
+	a.advancePreparation(ctx, now)
 	a.maybeScheduleBots(ctx)
 	a.syncMeta()
 }
@@ -199,38 +202,9 @@ func (a *Actor) releasePendingLeaves(ctx context.Context, now int64) {
 	a.releaseRetryAt = 0
 }
 
-func (a *Actor) refreshAutoStart(now int64) {
-	if a.closed {
-		return
-	}
-	if a.handActive() || !a.table.Full() || a.hasPendingLeave() || a.hasPendingSettlement() {
-		a.autoStartAt = 0
-		return
-	}
-	if a.autoStartAt == 0 {
-		a.autoStartAt = now + int64(a.table.Config.AutoStartDelaySeconds)
-	}
-}
-
-func (a *Actor) autoStartIfDue(now int64) bool {
-	if a.closed || a.autoStartAt == 0 || now < a.autoStartAt {
-		return false
-	}
-	if a.handActive() || !a.table.Full() || a.hasPendingLeave() || a.hasPendingSettlement() {
-		a.autoStartAt = 0
-		return false
-	}
-	if err := a.startHand(now); err != nil {
-		a.autoStartAt = 0
-		log.CtxErrorFmt(context.Background(), "auto start table %s: %v", a.table.Id, err)
-		return false
-	}
-	return true
-}
-
 func (a *Actor) handActive() bool {
 	current := a.table.Hand
-	return current != nil && current.Phase != constant.HandPhaseEnded
+	return a.table.PreHandActive() || (current != nil && current.Phase != constant.HandPhaseEnded)
 }
 
 func (a *Actor) hasPendingLeave() bool {
@@ -262,7 +236,7 @@ func (a *Actor) maybeScheduleBots(ctx context.Context) {
 			if _, pending := a.botPending[key]; pending {
 				continue
 			}
-			a.launchBot(ctx, key, seat, current, bot.TaskKindDingque)
+			a.launchBot(ctx, key, seat, current, bot.TaskKindDingque, "", current.DingqueDeadline)
 		}
 	case constant.HandPhasePlaying:
 		seat := current.ActingSeat
@@ -274,21 +248,47 @@ func (a *Actor) maybeScheduleBots(ctx context.Context) {
 		if _, pending := a.botPending[key]; pending {
 			return
 		}
-		a.launchBot(ctx, key, seat, current, bot.TaskKindDiscard)
+		a.launchBot(ctx, key, seat, current, bot.TaskKindTurn, "", current.Deadline)
+	case constant.HandPhaseClaiming:
+		if !a.deps.BotAdvanced {
+			return
+		}
+		window := current.ClaimWindow
+		if window == nil {
+			return
+		}
+		for _, seat := range window.Eligible {
+			player := current.PlayerAt(seat)
+			if player == nil || !player.IsBot {
+				continue
+			}
+			if _, responded := window.Responses[seat]; responded {
+				continue
+			}
+			key := fmt.Sprintf("%s|c|%d|%s", current.Id, seat, window.Id)
+			if _, pending := a.botPending[key]; pending {
+				continue
+			}
+			a.launchBot(ctx, key, seat, current, bot.TaskKindClaim, window.Id, window.Deadline)
+		}
 	}
 }
 
-func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *entity.Hand, task bot.TaskKind) {
+func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *entity.Hand, task bot.TaskKind, windowId string, deadline int64) {
 	observation := a.botObservation(current, seat)
 	a.botPending[key] = struct{}{}
 	decider := a.deps.BotDecider
 	handId := current.Id
 	phase := current.Phase
 	turnSeq := current.TurnSeq
+	runCtx := a.runCtx
+	if runCtx == nil {
+		runCtx = ctx
+	}
+	if runCtx == nil {
+		runCtx = context.Background()
+	}
 	go func() {
-		decisionCtx, cancel := context.WithTimeout(ctx, botDecisionTimeout)
-		defer cancel()
-		decision, err := decider.Decide(decisionCtx, observation)
 		event := internalEvent{
 			kind:     internalKindBotDecision,
 			key:      key,
@@ -296,38 +296,30 @@ func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *en
 			phase:    phase,
 			seat:     seat,
 			turnSeq:  turnSeq,
-			decision: decision,
-			err:      err,
+			task:     task,
+			windowId: windowId,
+			deadline: deadline,
 		}
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					event.err = fmt.Errorf("bot decision panic: %v", recovered)
+				}
+			}()
+			decisionCtx, cancel := context.WithTimeout(runCtx, botDecisionTimeout)
+			defer cancel()
+			event.decision, event.err = decider.Decide(decisionCtx, observation)
+		}()
 		select {
 		case a.internals <- event:
-		case <-ctx.Done():
+		case <-runCtx.Done():
 		case <-a.done:
 		}
 	}()
 }
 
 func (a *Actor) botObservation(current *entity.Hand, seat int) bot.Observation {
-	observation := bot.Observation{
-		TableId:       a.table.Id,
-		HandId:        current.Id,
-		Seat:          seat,
-		Phase:         current.Phase,
-		WallRemaining: current.Wall.Remaining(),
-		ActingSeat:    current.ActingSeat,
-		DealerSeat:    current.DealerSeat,
-	}
-	if player := current.PlayerAt(seat); player != nil {
-		observation.UserId = player.UserId
-		observation.OwnTiles = append([]entity.Tile{}, player.Tiles...)
-		if player.HasDingque {
-			observation.DingqueSuit = player.DingqueSuit
-		}
-	}
-	for index := 0; index < constant.SeatCount; index++ {
-		observation.Discards[index] = append([]entity.Tile{}, current.Discards[index]...)
-	}
-	return observation
+	return bot.Observe(a.table, current, seat)
 }
 
 func (a *Actor) handleBotResult(ctx context.Context, event internalEvent) {
@@ -340,46 +332,173 @@ func (a *Actor) handleBotResult(ctx context.Context, event internalEvent) {
 	if current == nil || current.Id != event.handId || current.Phase != event.phase {
 		return
 	}
-	applied := false
 	switch event.phase {
 	case constant.HandPhaseDingque:
-		player := current.Players[event.seat]
-		if player == nil || !player.IsBot || player.HasDingque {
+		if event.task != bot.TaskKindDingque {
 			return
 		}
-		if event.err == nil && event.decision.Kind == bot.TaskKindDingque && event.decision.Suit.Valid() {
-			if err := a.actions.Dingque(a.table, event.seat, event.decision.Suit, false, now, a); err == nil {
-				applied = true
-			}
-		}
-		if !applied {
-			if err := a.actions.AutoDingque(a.table, event.seat, now, a); err != nil {
-				log.CtxErrorFmt(ctx, "bot fallback dingque table %s seat %d: %v", a.table.Id, event.seat, err)
-			}
-		}
+		a.handleDingqueResult(ctx, current, event, now)
 	case constant.HandPhasePlaying:
+		if event.task != bot.TaskKindTurn {
+			return
+		}
 		if current.ActingSeat != event.seat || current.TurnSeq != event.turnSeq {
 			return
 		}
-		player := current.PlayerAt(event.seat)
-		if player == nil || !player.IsBot {
+		if event.deadline != 0 && current.Deadline != event.deadline {
 			return
 		}
-		if event.err == nil && event.decision.Kind == bot.TaskKindDiscard &&
-			event.decision.Tile.Valid() && tileInHand(player.Tiles, event.decision.Tile) {
-			if err := a.actions.Discard(a.table, event.seat, event.decision.Tile, false, now, a); err == nil {
-				applied = true
-			}
+		a.handleTurnResult(ctx, current, event, now)
+	case constant.HandPhaseClaiming:
+		if event.task != bot.TaskKindClaim {
+			return
 		}
-		if !applied {
-			if err := a.actions.AutoDiscard(a.table, event.seat, now, a); err != nil {
-				log.CtxErrorFmt(ctx, "bot fallback discard table %s seat %d: %v", a.table.Id, event.seat, err)
-			}
+		window := current.ClaimWindow
+		if window == nil || window.Id != event.windowId || current.TurnSeq != event.turnSeq {
+			return
 		}
+		if event.deadline != 0 && window.Deadline != event.deadline {
+			return
+		}
+		a.handleClaimResult(ctx, current, event, now)
 	default:
 		return
 	}
 	a.afterMutation(ctx, now)
+}
+
+func (a *Actor) handleDingqueResult(ctx context.Context, current *entity.Hand, event internalEvent, now int64) {
+	player := current.Players[event.seat]
+	if player == nil || !player.IsBot || player.HasDingque {
+		return
+	}
+	if event.err == nil && event.decision.Kind == bot.TaskKindDingque && event.decision.Suit.Valid() {
+		if err := a.actions.Dingque(a.table, event.seat, event.decision.Suit, false, now, a); err == nil {
+			return
+		}
+	}
+	if err := a.actions.AutoDingque(a.table, event.seat, now, a); err != nil {
+		log.CtxErrorFmt(ctx, "bot fallback dingque table %s seat %d: %v", a.table.Id, event.seat, err)
+	}
+}
+
+func (a *Actor) handleTurnResult(ctx context.Context, current *entity.Hand, event internalEvent, now int64) {
+	player := current.PlayerAt(event.seat)
+	if player == nil || !player.IsBot {
+		return
+	}
+	if event.err == nil && a.applyTurnDecision(current, event.decision, event.seat, now) {
+		return
+	}
+	if a.deps.BotAdvanced {
+		for _, option := range current.TurnOptions {
+			if option.Kind != constant.ClaimKindHu {
+				continue
+			}
+			if err := a.actions.Claim(a.table, event.seat, "", option.Kind, option.Tile, now, a); err == nil {
+				return
+			}
+			break
+		}
+	}
+	if err := a.actions.AutoDiscard(a.table, event.seat, now, a); err != nil {
+		log.CtxErrorFmt(ctx, "bot fallback discard table %s seat %d: %v", a.table.Id, event.seat, err)
+	}
+}
+
+func (a *Actor) applyTurnDecision(current *entity.Hand, decision bot.Decision, seat int, now int64) bool {
+	if decision.Kind != bot.TaskKindTurn || !decision.Tile.Valid() {
+		return false
+	}
+	player := current.PlayerAt(seat)
+	if player == nil || !tileInHand(player.Tiles, decision.Tile) {
+		return false
+	}
+	if !a.deps.BotAdvanced {
+		return a.actions.Discard(a.table, seat, decision.Tile, false, now, a) == nil
+	}
+	switch decision.ClaimKind {
+	case 0:
+		return a.actions.Discard(a.table, seat, decision.Tile, false, now, a) == nil
+	case constant.ClaimKindHu, constant.ClaimKindConcealedKong, constant.ClaimKindAddedKong:
+		if !botOptionExists(current.TurnOptions, decision.ClaimKind, decision.Tile) {
+			return false
+		}
+		return a.actions.Claim(a.table, seat, "", decision.ClaimKind, decision.Tile, now, a) == nil
+	default:
+		return false
+	}
+}
+
+func (a *Actor) handleClaimResult(ctx context.Context, current *entity.Hand, event internalEvent, now int64) {
+	window := current.ClaimWindow
+	if window == nil {
+		return
+	}
+	player := current.PlayerAt(event.seat)
+	if player == nil || !player.IsBot {
+		return
+	}
+	if !botClaimSeatEligible(window, event.seat) {
+		return
+	}
+	if _, responded := window.Responses[event.seat]; responded {
+		return
+	}
+	if event.err == nil && a.applyClaimDecision(current, event.decision, event.seat, now) {
+		return
+	}
+	for _, option := range window.Options[event.seat] {
+		if option.Kind != constant.ClaimKindHu {
+			continue
+		}
+		if err := a.actions.Claim(a.table, event.seat, window.Id, option.Kind, option.Tile, now, a); err == nil {
+			return
+		}
+		break
+	}
+	if err := a.actions.Pass(a.table, event.seat, window.Id, now, a); err != nil {
+		log.CtxErrorFmt(ctx, "bot fallback pass table %s seat %d: %v", a.table.Id, event.seat, err)
+	}
+}
+
+func (a *Actor) applyClaimDecision(current *entity.Hand, decision bot.Decision, seat int, now int64) bool {
+	window := current.ClaimWindow
+	if window == nil || decision.Kind != bot.TaskKindClaim {
+		return false
+	}
+	if !decision.Tile.Equal(window.Tile) {
+		return false
+	}
+	switch decision.ClaimKind {
+	case constant.ClaimKindHu, constant.ClaimKindKong, constant.ClaimKindPong:
+		if !botOptionExists(window.Options[seat], decision.ClaimKind, decision.Tile) {
+			return false
+		}
+		return a.actions.Claim(a.table, seat, window.Id, decision.ClaimKind, decision.Tile, now, a) == nil
+	case constant.ClaimKindPass:
+		return a.actions.Pass(a.table, seat, window.Id, now, a) == nil
+	default:
+		return false
+	}
+}
+
+func botClaimSeatEligible(window *entity.ClaimWindow, seat int) bool {
+	for _, eligible := range window.Eligible {
+		if eligible == seat {
+			return true
+		}
+	}
+	return false
+}
+
+func botOptionExists(options []entity.ClaimOption, kind constant.ClaimKind, tile entity.Tile) bool {
+	for _, option := range options {
+		if option.Kind == kind && option.Tile.Equal(tile) {
+			return true
+		}
+	}
+	return false
 }
 
 func tileInHand(tiles []entity.Tile, tile entity.Tile) bool {

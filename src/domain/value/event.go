@@ -78,19 +78,21 @@ func (HandStartedEvent) eventKind() constant.EventKind { return constant.EventKi
 
 // TilesDealtEvent 发牌，只对本人可见。
 type TilesDealtEvent struct {
-	HandId    string
-	SeatIndex int
-	Tiles     []Tile
+	HandId      string
+	SeatIndex   int
+	OwnerUserId int64
+	Tiles       []Tile
 }
 
 func (TilesDealtEvent) eventKind() constant.EventKind { return constant.EventKindTilesDealt }
 
 // DingqueChosenEvent 某座位完成定缺。
 type DingqueChosenEvent struct {
-	HandId    string
-	SeatIndex int
-	Suit      constant.Suit
-	Forced    bool
+	HandId      string
+	SeatIndex   int
+	OwnerUserId int64
+	Suit        constant.Suit
+	Forced      bool
 }
 
 func (DingqueChosenEvent) eventKind() constant.EventKind { return constant.EventKindDingqueChosen }
@@ -99,6 +101,7 @@ func (DingqueChosenEvent) eventKind() constant.EventKind { return constant.Event
 type DingquePhaseEndedEvent struct {
 	HandId        string
 	WallRemaining int
+	Suits         [constant.SeatCount]constant.Suit
 }
 
 func (DingquePhaseEndedEvent) eventKind() constant.EventKind {
@@ -109,6 +112,7 @@ func (DingquePhaseEndedEvent) eventKind() constant.EventKind {
 type TileDrawnEvent struct {
 	HandId        string
 	SeatIndex     int
+	OwnerUserId   int64
 	Tile          Tile
 	WallRemaining int
 }
@@ -210,3 +214,44 @@ type HuDeclaredEvent struct {
 }
 
 func (HuDeclaredEvent) eventKind() constant.EventKind { return constant.EventKindHuDeclared }
+
+// PlayerReadyEvent 表示真人座位已为下一手准备。
+type PlayerReadyEvent struct {
+	SeatIndex int
+}
+
+func (PlayerReadyEvent) eventKind() constant.EventKind { return constant.EventKindPlayerReady }
+
+// DiceRolledEvent 是本次服务端掷骰的公开结果。
+type DiceRolledEvent struct {
+	HandId    string
+	SeatIndex int
+	Stage     constant.PreHandStage
+	Round     int
+	Dice      [2]int
+	Forced    bool
+}
+
+func (DiceRolledEvent) eventKind() constant.EventKind { return constant.EventKindDiceRolled }
+
+// ExchangeSelectedEvent 公开提交状态。
+type ExchangeSelectedEvent struct {
+	HandId    string
+	SeatIndex int
+	Forced    bool
+}
+
+func (ExchangeSelectedEvent) eventKind() constant.EventKind {
+	return constant.EventKindExchangeSelected
+}
+
+// ExchangeCompletedEvent 表示三张牌已在四家之间同时交换。
+type ExchangeCompletedEvent struct {
+	HandId          string
+	Direction       constant.ExchangeDirection
+	DingqueDeadline int64
+}
+
+func (ExchangeCompletedEvent) eventKind() constant.EventKind {
+	return constant.EventKindExchangeCompleted
+}

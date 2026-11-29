@@ -79,19 +79,19 @@ func TestProjectorMasksPrivateEvents(t *testing.T) {
 			TableId: table.Id,
 			Seq:     2,
 			Kind:    constant.EventKindTilesDealt,
-			Payload: &value.TilesDealtEvent{HandId: hand.Id, SeatIndex: 0, Tiles: []entity.Tile{{Suit: constant.SuitWan, Rank: 1}}},
+			Payload: &value.TilesDealtEvent{HandId: hand.Id, SeatIndex: 0, OwnerUserId: 100, Tiles: []entity.Tile{{Suit: constant.SuitWan, Rank: 1}}},
 		},
 		{
 			TableId: table.Id,
 			Seq:     3,
 			Kind:    constant.EventKindTilesDealt,
-			Payload: &value.TilesDealtEvent{HandId: hand.Id, SeatIndex: 1, Tiles: []entity.Tile{{Suit: constant.SuitWan, Rank: 2}}},
+			Payload: &value.TilesDealtEvent{HandId: hand.Id, SeatIndex: 1, OwnerUserId: botUserId, Tiles: []entity.Tile{{Suit: constant.SuitWan, Rank: 2}}},
 		},
 		{
 			TableId: table.Id,
 			Seq:     4,
 			Kind:    constant.EventKindTileDrawn,
-			Payload: &value.TileDrawnEvent{HandId: hand.Id, SeatIndex: 2, Tile: entity.Tile{Suit: constant.SuitTiao, Rank: 3}, WallRemaining: 55},
+			Payload: &value.TileDrawnEvent{HandId: hand.Id, SeatIndex: 2, OwnerUserId: 200, Tile: entity.Tile{Suit: constant.SuitTiao, Rank: 3}, WallRemaining: 55},
 		},
 		{
 			TableId: table.Id,
@@ -123,7 +123,7 @@ func TestProjectorMasksPrivateEvents(t *testing.T) {
 	if !hostView.Seats[0].HasDingque || hostView.Seats[0].DingqueSuit != constant.SuitWan {
 		t.Fatalf("unexpected host dingque %+v", hostView.Seats[0])
 	}
-	if !hostView.Seats[1].IsBot || hostView.Seats[1].Nickname != "小满" || hostView.Seats[1].Avatar != "bot-1" {
+	if !hostView.Seats[1].IsBot || hostView.Seats[1].Nickname != "团子" || hostView.Seats[1].Avatar != "bot-1" {
 		t.Fatalf("unexpected bot seat %+v", hostView.Seats[1])
 	}
 	if hostView.Seats[2].Nickname != "human" {
@@ -186,5 +186,66 @@ func TestProjectorMasksPrivateEvents(t *testing.T) {
 		case constant.EventKindTilesDealt, constant.EventKindTileDrawn:
 			t.Fatalf("observer must not see private event kind %d", event.Kind)
 		}
+	}
+
+	hand.Phase = constant.HandPhaseEnded
+	table.Seats[2] = &entity.Seat{UserId: 201, Status: constant.SeatStatusActive}
+	replacement := projector.Project(context.Background(), table, 201, 1, 5, 999, false, nil, nil, events)
+	if replacement.MySeat != 2 || len(replacement.Events) != 2 || len(replacement.Hand.MyTiles) != 0 || replacement.Hand.MyDrawnTile != nil {
+		t.Fatalf("replacement received former player's private data: %+v", replacement)
+	}
+	if player := replacement.Hand.Players[2]; player.UserId != 200 || player.Nickname != "human" || player.Avatar != "human.png" || len(player.RevealedTiles) != 1 {
+		t.Fatalf("ended hand lost the original player after replacement: %+v", player)
+	}
+	former := projector.Project(context.Background(), table, 200, 1, 5, 999, false, nil, nil, events)
+	if former.MySeat != -1 || len(former.Events) != 3 || former.Events[1].Kind != constant.EventKindTileDrawn {
+		t.Fatalf("former player no longer has access to their own private event: %+v", former.Events)
+	}
+}
+
+func TestProjectorRevealsDingqueOnlyAfterEveryPlayerChooses(t *testing.T) {
+	table := &entity.Table{Hand: &entity.Hand{
+		Id: "hand-dingque", Phase: constant.HandPhaseDingque,
+		Players: map[int]*entity.HandPlayer{},
+	}}
+	for seat := 0; seat < constant.SeatCount; seat++ {
+		userId := int64(100 + seat)
+		table.Seats[seat] = &entity.Seat{UserId: userId, Status: constant.SeatStatusActive}
+		table.Hand.Players[seat] = &entity.HandPlayer{UserId: userId}
+	}
+	table.Hand.Players[0].HasDingque = true
+	table.Hand.Players[0].DingqueSuit = constant.SuitTong
+	chosen := &value.DingqueChosenEvent{HandId: table.Hand.Id, SeatIndex: 0, OwnerUserId: 100, Suit: constant.SuitTong}
+	events := []value.Event{{Kind: constant.EventKindDingqueChosen, Payload: chosen}}
+	projector := NewProjector(nil, botprofile.New())
+	ctx := context.Background()
+
+	owner := projector.Project(ctx, table, 100, 1, 1, 999, false, nil, nil, events)
+	if owner.Seats[0].DingqueSuit != constant.SuitTong || owner.Hand.Players[0].DingqueSuit != constant.SuitTong ||
+		owner.Events[0].Payload.(*value.DingqueChosenEvent).Suit != constant.SuitTong {
+		t.Fatalf("player cannot see own choice: %+v", owner)
+	}
+	for _, viewer := range []int64{101, 999} {
+		other := projector.Project(ctx, table, viewer, 1, 1, 999, false, nil, nil, events)
+		if other.Seats[0].DingqueSuit.Valid() || !other.Seats[0].HasDingque ||
+			other.Hand.Players[0].DingqueSuit.Valid() || !other.Hand.Players[0].HasDingque ||
+			other.Events[0].Payload.(*value.DingqueChosenEvent).Suit.Valid() {
+			t.Fatalf("viewer %d received dark choice: %+v", viewer, other)
+		}
+	}
+	if chosen.Suit != constant.SuitTong {
+		t.Fatal("projection modified the event bus payload")
+	}
+	for seat := 1; seat < constant.SeatCount; seat++ {
+		player := table.Hand.Players[seat]
+		player.HasDingque = true
+		player.DingqueSuit = constant.SuitWan
+	}
+	reveal := &value.DingquePhaseEndedEvent{HandId: table.Hand.Id, Suits: [4]constant.Suit{constant.SuitTong, constant.SuitWan, constant.SuitWan, constant.SuitWan}}
+	table.Hand.Phase = constant.HandPhasePlaying
+	end := projector.Project(ctx, table, 101, 1, 2, 999, false, nil, nil, []value.Event{{Kind: constant.EventKindDingquePhaseEnded, Payload: reveal}})
+	if end.Seats[0].DingqueSuit != constant.SuitTong || end.Hand.Players[0].DingqueSuit != constant.SuitTong ||
+		end.Events[0].Payload.(*value.DingquePhaseEndedEvent).Suits != reveal.Suits {
+		t.Fatalf("completed selection did not reveal the suits: %+v", end)
 	}
 }

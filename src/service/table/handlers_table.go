@@ -16,7 +16,7 @@ func (a *Actor) handleJoinSeat(ctx context.Context, userId int64, payload *value
 	if a.table.SeatOf(userId) >= 0 {
 		return status_code.AlreadyExists.ToError("already seated")
 	}
-	if a.table.Hand != nil && a.table.Hand.Phase != constant.HandPhaseEnded {
+	if a.handActive() {
 		return status_code.ActionNotAllowed.ToError("hand in progress")
 	}
 	seatIndex := -1
@@ -73,7 +73,7 @@ func (a *Actor) handleLeaveSeat(ctx context.Context, userId int64, now int64) Er
 	if a.table.Seats[seatIndex].PendingLeave {
 		return status_code.ActionNotAllowed.ToError("leave already pending")
 	}
-	if a.table.Hand != nil && a.table.Hand.Phase != constant.HandPhaseEnded {
+	if a.handActive() {
 		a.markPendingLeave(ctx, seatIndex, now)
 		return nil
 	}
@@ -91,7 +91,7 @@ func (a *Actor) handleAddBot(userId int64, payload *value.AddBotCommand, now int
 	if err := a.requireHost(userId); err != nil {
 		return err
 	}
-	if a.table.Hand != nil && a.table.Hand.Phase != constant.HandPhaseEnded {
+	if a.handActive() {
 		return status_code.ActionNotAllowed.ToError("hand in progress")
 	}
 	if !a.table.Config.EnableBots {
@@ -132,7 +132,7 @@ func (a *Actor) handleRemoveBot(userId int64, payload *value.RemoveBotCommand, n
 	if err := a.requireHost(userId); err != nil {
 		return err
 	}
-	if a.table.Hand != nil && a.table.Hand.Phase != constant.HandPhaseEnded {
+	if a.handActive() {
 		return status_code.ActionNotAllowed.ToError("hand in progress")
 	}
 	if payload == nil || payload.SeatIndex < 0 || payload.SeatIndex >= constant.SeatCount {
@@ -274,6 +274,9 @@ func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 	}
 	if err := a.closeOpenStints(ctx, now); err != nil {
 		return err
+	}
+	if a.table.PreHandActive() {
+		a.table.PreHand = nil
 	}
 	a.closed = true
 	a.Emit(constant.EventKindTableEnded, &value.TableEndedEvent{})

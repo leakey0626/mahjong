@@ -1,6 +1,7 @@
 package converter
 
 import (
+	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
 	"mahjong/src/protocol/httpapi"
@@ -35,12 +36,14 @@ func ToTableView(view *value.TableView) *httpapi.TableViewDTO {
 			Avatar:       seat.Avatar,
 			IsBot:        seat.IsBot,
 			PendingLeave: seat.PendingLeave,
+			Ready:        seat.Ready,
 			Status:       int64(seat.Status),
 			DingqueSuit:  int64(seat.DingqueSuit),
 			HasDingque:   seat.HasDingque,
 			SessionDelta: seat.SessionDelta,
 		})
 	}
+	result.PreHand = toPreHandViewDTO(view.PreHand)
 	if view.Hand != nil {
 		result.Hand = toHandViewDTO(view.Hand)
 	}
@@ -61,22 +64,47 @@ func ToCommandResult(result value.CommandResult) httpapi.CommandResultDTO {
 	}
 }
 
+func toPreHandViewDTO(preHand *value.PreHandView) *httpapi.PreHandViewDTO {
+	if preHand == nil {
+		return nil
+	}
+	result := &httpapi.PreHandViewDTO{
+		HandId: preHand.HandId, Stage: int64(preHand.Stage), DealerSeat: preHand.DealerSeat,
+		RollingSeat: preHand.RollingSeat, Round: preHand.Round, Deadline: preHand.Deadline,
+		Rolls: make([]httpapi.DiceRollDTO, 0, len(preHand.Rolls)),
+	}
+	if preHand.ExchangeDirection != nil {
+		direction := int64(*preHand.ExchangeDirection)
+		result.ExchangeDirection = &direction
+	}
+	for _, roll := range preHand.Rolls {
+		result.Rolls = append(result.Rolls, httpapi.DiceRollDTO{
+			SeatIndex: roll.SeatIndex, Stage: int64(roll.Stage), Round: roll.Round, Dice: roll.Dice,
+		})
+	}
+	return result
+}
+
 func toHandViewDTO(hand *value.HandView) *httpapi.HandViewDTO {
 	result := &httpapi.HandViewDTO{
-		HandId:          hand.HandId,
-		Phase:           int64(hand.Phase),
-		DealerSeat:      hand.DealerSeat,
-		ActingSeat:      hand.ActingSeat,
-		Deadline:        hand.Deadline,
-		DingqueDeadline: hand.DingqueDeadline,
-		WallRemaining:   hand.WallRemaining,
-		MyTiles:         toTilesDTO(hand.MyTiles),
-		Players:         make([]httpapi.HandPlayerViewDTO, 0, len(hand.Players)),
-		Settlement:      toSettlementDTO(hand.Settlement),
-		ClaimWindow:     toClaimWindowDTO(hand.ClaimWindow),
-		Wins:            toWinsDTO(hand.Wins),
-		TurnOptions:     toClaimOptionsDTO(hand.TurnOptions),
-		Scoreboard:      toScoreboardDTO(hand.Scoreboard),
+		HandId:              hand.HandId,
+		Phase:               int64(hand.Phase),
+		DealerSeat:          hand.DealerSeat,
+		ActingSeat:          hand.ActingSeat,
+		Deadline:            hand.Deadline,
+		DingqueDeadline:     hand.DingqueDeadline,
+		ExchangeDeadline:    hand.ExchangeDeadline,
+		MyExchangeTiles:     toTilesDTO(hand.MyExchangeTiles),
+		MyReceivedTiles:     toTilesDTO(hand.MyReceivedTiles),
+		WallRemaining:       hand.WallRemaining,
+		MyTiles:             toTilesDTO(hand.MyTiles),
+		Players:             make([]httpapi.HandPlayerViewDTO, 0, len(hand.Players)),
+		Settlement:          toSettlementDTO(hand.Settlement),
+		ClaimWindow:         toClaimWindowDTO(hand.ClaimWindow),
+		Wins:                toWinsDTO(hand.Wins),
+		TurnOptions:         toClaimOptionsDTO(hand.TurnOptions),
+		TurnOptionsDeadline: hand.TurnOptionsDeadline,
+		Scoreboard:          toScoreboardDTO(hand.Scoreboard),
 	}
 	for seat := 0; seat < 4; seat++ {
 		result.Discards[seat] = toTilesDTO(hand.Discards[seat])
@@ -103,6 +131,7 @@ func toHandViewDTO(hand *value.HandView) *httpapi.HandViewDTO {
 			TileCount:     player.TileCount,
 			DingqueSuit:   int64(player.DingqueSuit),
 			HasDingque:    player.HasDingque,
+			HasExchanged:  player.HasExchanged,
 			IsDealer:      player.IsDealer,
 			IsActing:      player.IsActing,
 			IsWon:         player.IsWon,
@@ -242,9 +271,11 @@ func toTableConfigDTO(config *entity.TableConfig) *httpapi.TableConfigDTO {
 		return nil
 	}
 	return &httpapi.TableConfigDTO{
-		ActionTimeoutSeconds:           config.ActionTimeoutSeconds,
-		DingqueTimeoutSeconds:          config.DingqueTimeoutSeconds,
-		AutoStartDelaySeconds:          config.AutoStartDelaySeconds,
+		ActionTimeoutSeconds:           constant.DiscardTimeoutSeconds,
+		DingqueTimeoutSeconds:          constant.DingqueTimeoutSeconds,
+		ClaimTimeoutSeconds:            constant.ClaimTimeoutSeconds,
+		DiceTimeoutSeconds:             constant.DiceTimeoutSeconds,
+		ExchangeTimeoutSeconds:         constant.ExchangeTimeoutSeconds,
 		DisconnectLeaveSeconds:         config.DisconnectLeaveSeconds,
 		PendingLeaveActionDelaySeconds: config.PendingLeaveActionDelaySeconds,
 		DisconnectScanIntervalSeconds:  config.DisconnectScanIntervalSeconds,

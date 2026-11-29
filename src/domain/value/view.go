@@ -18,10 +18,23 @@ type TableView struct {
 	MySeat         int
 	Seats          []SeatView
 	Hand           *HandView
+	PreHand        *PreHandView
 	TableEnded     bool
 	Config         *entity.TableConfig
 	MyCoins        *int64
 	Events         []Event
+}
+
+// PreHandView 是发牌前的公开掷骰状态。
+type PreHandView struct {
+	HandId            string
+	Stage             constant.PreHandStage
+	DealerSeat        int
+	RollingSeat       int
+	Round             int
+	Deadline          int64
+	Rolls             []entity.DiceRoll
+	ExchangeDirection *constant.ExchangeDirection
 }
 
 // SeatView 是牌桌座位的公开信息。
@@ -32,6 +45,7 @@ type SeatView struct {
 	Avatar       string
 	IsBot        bool
 	PendingLeave bool
+	Ready        bool
 	Status       constant.SeatStatus
 	DingqueSuit  constant.Suit
 	HasDingque   bool
@@ -63,6 +77,7 @@ type HandPlayerView struct {
 	TileCount     int
 	DingqueSuit   constant.Suit
 	HasDingque    bool
+	HasExchanged  bool
 	IsDealer      bool
 	IsActing      bool
 	IsWon         bool
@@ -92,21 +107,25 @@ type ScoreboardEntry struct {
 
 // HandView 是一手牌的视图；MyTiles 与 MyDrawnTile 只对本人填充。
 type HandView struct {
-	HandId          string
-	Phase           constant.HandPhase
-	DealerSeat      int
-	ActingSeat      int
-	Deadline        int64
-	DingqueDeadline int64
-	WallRemaining   int
-	Discards        [constant.SeatCount][]Tile
-	LastDiscard     *DiscardView
-	MyTiles         []Tile
-	MyDrawnTile     *Tile
-	Players         []HandPlayerView
-	Settlement      *Settlement
-	ClaimWindow     *ClaimWindowView
-	Wins            []Win
-	TurnOptions     []ClaimOption
-	Scoreboard      []ScoreboardEntry
+	HandId              string
+	Phase               constant.HandPhase
+	DealerSeat          int
+	ActingSeat          int
+	Deadline            int64
+	DingqueDeadline     int64
+	ExchangeDeadline    int64
+	WallRemaining       int
+	Discards            [constant.SeatCount][]Tile
+	LastDiscard         *DiscardView
+	MyTiles             []Tile
+	MyDrawnTile         *Tile
+	MyExchangeTiles     []Tile
+	MyReceivedTiles     []Tile
+	Players             []HandPlayerView
+	Settlement          *Settlement
+	ClaimWindow         *ClaimWindowView
+	Wins                []Win
+	TurnOptions         []ClaimOption
+	TurnOptionsDeadline int64
+	Scoreboard          []ScoreboardEntry
 }

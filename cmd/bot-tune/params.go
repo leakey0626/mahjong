@@ -1,0 +1,508 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"math/rand"
+	"strings"
+
+	"mahjong/src/service/bot"
+)
+
+const (
+	searchMargin   = 0.05
+	searchPatience = 20
+	searchSeed     = int64(20240601)
+)
+
+type floatParam struct {
+	name       string
+	values     []float64
+	read       func(bot.Config) float64
+	write      func(*bot.Config, float64)
+	applicable func(bot.Config) bool
+}
+
+type toggleParam struct {
+	name  string
+	read  func(bot.Config) bool
+	write func(*bot.Config, bool)
+}
+
+func tuningParameters() []floatParam {
+	return []floatParam{
+		{
+			name:   "defense_weight",
+			values: []float64{0, 0.15, 0.35, 0.7, 1.0, 1.4},
+			read:   func(config bot.Config) float64 { return config.DefenseWeight },
+			write:  func(config *bot.Config, value float64) { config.DefenseWeight = value },
+		},
+		{
+			name:   "fan_weight",
+			values: []float64{1, 2, 3, 4, 6, 8},
+			read:   func(config bot.Config) float64 { return config.FanWeight },
+			write:  func(config *bot.Config, value float64) { config.FanWeight = value },
+		},
+		{
+			name:       "claim_margin",
+			values:     []float64{0.35, 0.55, 0.8, 1.2, 2.0, 4.0},
+			read:       func(config bot.Config) float64 { return config.ClaimMargin },
+			write:      func(config *bot.Config, value float64) { config.ClaimMargin = value },
+			applicable: func(config bot.Config) bool { return config.EnableClaims },
+		},
+		{
+			name:       "kong_risk_aversion",
+			values:     []float64{0, 1, 2},
+			read:       func(config bot.Config) float64 { return config.KongRiskAverse },
+			write:      func(config *bot.Config, value float64) { config.KongRiskAverse = value },
+			applicable: func(config bot.Config) bool { return config.EnableKongs },
+		},
+		{
+			name:   "tenpai_bonus",
+			values: []float64{0, 5, 10, 15, 20},
+			read:   func(config bot.Config) float64 { return config.TenpaiBonus },
+			write:  func(config *bot.Config, value float64) { config.TenpaiBonus = value },
+		},
+		{
+			name:       "wall_low_threshold",
+			values:     []float64{4, 6, 8, 10, 12, 16},
+			read:       func(config bot.Config) float64 { return float64(config.WallLowThreshold) },
+			write:      func(config *bot.Config, value float64) { config.WallLowThreshold = int(value) },
+			applicable: func(config bot.Config) bool { return config.EnableEndgameEV },
+		},
+		{
+			name:       "threat_meld_weight",
+			values:     []float64{0.03, 0.06, 0.1},
+			read:       func(config bot.Config) float64 { return config.ThreatMeldWeight },
+			write:      func(config *bot.Config, value float64) { config.ThreatMeldWeight = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "threat_discard_weight",
+			values:     []float64{0, 0.015, 0.03},
+			read:       func(config bot.Config) float64 { return config.ThreatDiscardWeight },
+			write:      func(config *bot.Config, value float64) { config.ThreatDiscardWeight = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "threat_wall_weight",
+			values:     []float64{0, 0.1, 0.25},
+			read:       func(config bot.Config) float64 { return config.ThreatWallWeight },
+			write:      func(config *bot.Config, value float64) { config.ThreatWallWeight = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "threat_multiplier",
+			values:     []float64{10, 20, 30},
+			read:       func(config bot.Config) float64 { return config.ThreatMultiplier },
+			write:      func(config *bot.Config, value float64) { config.ThreatMultiplier = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "claim_tempo_bonus",
+			values:     []float64{0, 0.5, 1, 2},
+			read:       func(config bot.Config) float64 { return config.ClaimTempoBonus },
+			write:      func(config *bot.Config, value float64) { config.ClaimTempoBonus = value },
+			applicable: func(config bot.Config) bool { return config.EnableClaims },
+		},
+		{
+			name:   "fan_potential_weight",
+			values: []float64{0, 0.5, 1, 2},
+			read:   func(config bot.Config) float64 { return config.FanPotentialWeight },
+			write:  func(config *bot.Config, value float64) { config.FanPotentialWeight = value },
+		},
+		{
+			name:       "fan_potential_max_shanten",
+			values:     []float64{1, 2, 3},
+			read:       func(config bot.Config) float64 { return float64(config.FanPotentialMaxShanten) },
+			write:      func(config *bot.Config, value float64) { config.FanPotentialMaxShanten = int(value) },
+			applicable: func(config bot.Config) bool { return config.FanPotentialWeight > 0 },
+		},
+		{
+			name:   "wait_payout_weight",
+			values: []float64{0, 0.5, 1, 2},
+			read:   func(config bot.Config) float64 { return config.WaitPayoutWeight },
+			write:  func(config *bot.Config, value float64) { config.WaitPayoutWeight = value },
+		},
+		{
+			name:       "danger_exact_scale",
+			values:     []float64{0.5, 1, 2},
+			read:       func(config bot.Config) float64 { return config.Danger.ExactScale },
+			write:      func(config *bot.Config, value float64) { config.Danger.ExactScale = value },
+			applicable: func(config bot.Config) bool { return config.Danger.Model == "exact" },
+		},
+		{
+			name:       "race_payer_scale",
+			values:     []float64{0.5, 1},
+			read:       func(config bot.Config) float64 { return config.Race.PayerScale },
+			write:      func(config *bot.Config, value float64) { config.Race.PayerScale = value },
+			applicable: func(config bot.Config) bool { return config.Race.Enabled },
+		},
+		{
+			name:       "danger_pong_risk_weight",
+			values:     []float64{0, 0.2, 0.4},
+			read:       func(config bot.Config) float64 { return config.Danger.PongRiskWeight },
+			write:      func(config *bot.Config, value float64) { config.Danger.PongRiskWeight = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "danger_kong_risk_weight",
+			values:     []float64{0, 0.6, 1.2},
+			read:       func(config bot.Config) float64 { return config.Danger.KongRiskWeight },
+			write:      func(config *bot.Config, value float64) { config.Danger.KongRiskWeight = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "lookahead_tie_window",
+			values:     []float64{0.3, 0.5, 1.0},
+			read:       func(config bot.Config) float64 { return config.Lookahead.TieWindow },
+			write:      func(config *bot.Config, value float64) { config.Lookahead.TieWindow = value },
+			applicable: func(config bot.Config) bool { return config.Lookahead.Enabled },
+		},
+		{
+			name:       "lookahead_samples",
+			values:     []float64{4, 8, 16},
+			read:       func(config bot.Config) float64 { return float64(config.Lookahead.Samples) },
+			write:      func(config *bot.Config, value float64) { config.Lookahead.Samples = int(value) },
+			applicable: func(config bot.Config) bool { return config.Lookahead.Enabled },
+		},
+		{
+			name:       "lookahead_top_candidates",
+			values:     []float64{2, 3},
+			read:       func(config bot.Config) float64 { return float64(config.Lookahead.TopCandidates) },
+			write:      func(config *bot.Config, value float64) { config.Lookahead.TopCandidates = int(value) },
+			applicable: func(config bot.Config) bool { return config.Lookahead.Enabled },
+		},
+		{
+			name:       "endgame_rollouts",
+			values:     []float64{4, 8, 16},
+			read:       func(config bot.Config) float64 { return float64(config.Endgame.Rollouts) },
+			write:      func(config *bot.Config, value float64) { config.Endgame.Rollouts = int(value) },
+			applicable: func(config bot.Config) bool { return config.Endgame.Mode == "rollout" },
+		},
+		{
+			name:       "endgame_candidates",
+			values:     []float64{1, 2, 3},
+			read:       func(config bot.Config) float64 { return float64(config.Endgame.Candidates) },
+			write:      func(config *bot.Config, value float64) { config.Endgame.Candidates = int(value) },
+			applicable: func(config bot.Config) bool { return config.Endgame.Mode == "rollout" },
+		},
+		{
+			name:   "kong_top_candidates",
+			values: []float64{1, 2, 4, 6},
+			read:   func(config bot.Config) float64 { return float64(config.Kong.TopCandidates) },
+			write:  func(config *bot.Config, value float64) { config.Kong.TopCandidates = int(value) },
+			applicable: func(config bot.Config) bool {
+				return config.Kong.FullContinuation || config.Kong.PostKongDanger
+			},
+		},
+		{
+			name:   "safety_samples",
+			values: []float64{2, 4, 8, 16},
+			read:   func(config bot.Config) float64 { return float64(config.Budget.SafetySamples) },
+			write:  func(config *bot.Config, value float64) { config.Budget.SafetySamples = int(value) },
+		},
+		{
+			name:   "top_candidates",
+			values: []float64{6, 8, 10, 12, 16},
+			read:   func(config bot.Config) float64 { return float64(config.Budget.TopCandidates) },
+			write:  func(config *bot.Config, value float64) { config.Budget.TopCandidates = int(value) },
+		},
+		{
+			name:       "dingque_samples",
+			values:     []float64{8, 16, 24},
+			read:       func(config bot.Config) float64 { return float64(config.Budget.DingqueSamples) },
+			write:      func(config *bot.Config, value float64) { config.Budget.DingqueSamples = int(value) },
+			applicable: func(config bot.Config) bool { return config.EnableDingqueMC },
+		},
+		{
+			name:   "kong_samples",
+			values: []float64{4, 8, 16, 24},
+			read:   func(config bot.Config) float64 { return float64(config.Budget.KongSamples) },
+			write:  func(config *bot.Config, value float64) { config.Budget.KongSamples = int(value) },
+		},
+		{
+			name:       "dingque_horizon",
+			values:     []float64{8, 12, 16},
+			read:       func(config bot.Config) float64 { return float64(config.Budget.DingqueHorizon) },
+			write:      func(config *bot.Config, value float64) { config.Budget.DingqueHorizon = int(value) },
+			applicable: func(config bot.Config) bool { return config.EnableDingqueMC },
+		},
+	}
+}
+
+func tuningToggles() []toggleParam {
+	return []toggleParam{
+		{
+			name:  "enable_claims",
+			read:  func(config bot.Config) bool { return config.EnableClaims },
+			write: func(config *bot.Config, value bool) { config.EnableClaims = value },
+		},
+		{
+			name:  "enable_kongs",
+			read:  func(config bot.Config) bool { return config.EnableKongs },
+			write: func(config *bot.Config, value bool) { config.EnableKongs = value },
+		},
+		{
+			name:  "enable_preemption",
+			read:  func(config bot.Config) bool { return config.EnablePreemption },
+			write: func(config *bot.Config, value bool) { config.EnablePreemption = value },
+		},
+		{
+			name:  "enable_endgame_ev",
+			read:  func(config bot.Config) bool { return config.EnableEndgameEV },
+			write: func(config *bot.Config, value bool) { config.EnableEndgameEV = value },
+		},
+		{
+			name:  "enable_dingque_mc",
+			read:  func(config bot.Config) bool { return config.EnableDingqueMC },
+			write: func(config *bot.Config, value bool) { config.EnableDingqueMC = value },
+		},
+		{
+			name: "wait_fan_copies",
+			read: func(config bot.Config) bool { return config.WaitFanMode == "copies" },
+			write: func(config *bot.Config, value bool) {
+				if value {
+					config.WaitFanMode = "copies"
+					return
+				}
+				config.WaitFanMode = "max"
+			},
+		},
+		{
+			name: "danger_exact",
+			read: func(config bot.Config) bool { return config.Danger.Model == "exact" },
+			write: func(config *bot.Config, value bool) {
+				if value {
+					config.Danger.Model = "exact"
+					return
+				}
+				config.Danger.Model = "max"
+			},
+		},
+		{
+			name: "danger_conditioned",
+			read: func(config bot.Config) bool { return config.Danger.Sampling == "conditioned" },
+			write: func(config *bot.Config, value bool) {
+				if value {
+					config.Danger.Sampling = "conditioned"
+					return
+				}
+				config.Danger.Sampling = "uniform"
+			},
+		},
+		{
+			name: "endgame_rollout",
+			read: func(config bot.Config) bool { return config.Endgame.Mode == "rollout" },
+			write: func(config *bot.Config, value bool) {
+				if value {
+					config.Endgame.Mode = "rollout"
+					return
+				}
+				config.Endgame.Mode = "dict"
+			},
+		},
+	}
+}
+
+func runSweep(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]*Evaluation, bot.Config, error) {
+	baseEval, err := r.evaluate("sweep/base", base, seeds, pool)
+	if err != nil {
+		return nil, base, err
+	}
+	logEval(baseEval)
+	evaluations := []*Evaluation{baseEval}
+	best := base
+	for _, param := range tuningParameters() {
+		if param.applicable != nil && !param.applicable(base) {
+			continue
+		}
+		baseValue := param.read(base)
+		bestValue := baseValue
+		bestSelection := r.selectionValue(baseEval)
+		for _, value := range param.values {
+			if value == baseValue {
+				continue
+			}
+			candidate := base
+			param.write(&candidate, value)
+			if err := candidate.Validate(); err != nil {
+				log.Printf("sweep/%s=%g skipped: %v", param.name, value, err)
+				continue
+			}
+			label := fmt.Sprintf("sweep/%s=%g", param.name, value)
+			evaluation, evalErr := r.evaluate(label, candidate, seeds, pool)
+			if evalErr != nil {
+				return evaluations, best, evalErr
+			}
+			logEval(evaluation)
+			evaluations = append(evaluations, evaluation)
+			if selection := r.selectionValue(evaluation); selection > bestSelection {
+				bestSelection = selection
+				bestValue = value
+			}
+		}
+		param.write(&best, bestValue)
+	}
+	for _, toggle := range tuningToggles() {
+		baseValue := toggle.read(base)
+		candidate := base
+		toggle.write(&candidate, !baseValue)
+		label := fmt.Sprintf("sweep/%s=%v", toggle.name, !baseValue)
+		evaluation, evalErr := r.evaluate(label, candidate, seeds, pool)
+		if evalErr != nil {
+			return evaluations, best, evalErr
+		}
+		logEval(evaluation)
+		evaluations = append(evaluations, evaluation)
+		if r.selectionValue(evaluation) > r.selectionValue(baseEval) {
+			toggle.write(&best, !baseValue)
+		}
+	}
+	return evaluations, best, nil
+}
+
+func runSearch(r *runner, start bot.Config, seeds []int64, pool opponentPool, iterations int) ([]*Evaluation, bot.Config, error) {
+	bestEval, err := r.evaluate("search/base", start, seeds, pool)
+	if err != nil {
+		return nil, start, err
+	}
+	logEval(bestEval)
+	evaluations := []*Evaluation{bestEval}
+	best := start
+	params := tuningParameters()
+	toggles := tuningToggles()
+	rng := rand.New(rand.NewSource(searchSeed))
+	stall := 0
+	for iteration := 0; iteration < iterations; iteration++ {
+		candidate := best
+		changes := 1 + rng.Intn(2)
+		names := make([]string, 0, changes)
+		for change := 0; change < changes; change++ {
+			if rng.Intn(5) == 0 {
+				toggle := toggles[rng.Intn(len(toggles))]
+				value := !toggle.read(candidate)
+				toggle.write(&candidate, value)
+				names = append(names, fmt.Sprintf("%s=%v", toggle.name, value))
+				continue
+			}
+			param := params[rng.Intn(len(params))]
+			if param.applicable != nil && !param.applicable(candidate) {
+				continue
+			}
+			value := param.values[rng.Intn(len(param.values))]
+			param.write(&candidate, value)
+			names = append(names, fmt.Sprintf("%s=%g", param.name, value))
+		}
+		if len(names) == 0 {
+			continue
+		}
+		if err := candidate.Validate(); err != nil {
+			continue
+		}
+		label := "search/" + strings.Join(names, ",")
+		evaluation, evalErr := r.evaluate(label, candidate, seeds, pool)
+		if evalErr != nil {
+			return evaluations, best, evalErr
+		}
+		logEval(evaluation)
+		evaluations = append(evaluations, evaluation)
+		if r.selectionValue(evaluation) > r.selectionValue(bestEval)+searchMargin {
+			best = candidate
+			bestEval = evaluation
+			stall = 0
+			log.Printf("new best %s %.3f", r.selection, r.selectionValue(evaluation))
+			continue
+		}
+		stall++
+		if stall >= searchPatience {
+			break
+		}
+	}
+	return evaluations, best, nil
+}
+
+func runAblate(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]*Evaluation, error) {
+	variants := []struct {
+		name   string
+		mutate func(*bot.Config)
+	}{
+		{"ablate/base", nil},
+		{"ablate/defense_off", func(config *bot.Config) { config.DefenseWeight = 0 }},
+		{"ablate/claims_off", func(config *bot.Config) { config.EnableClaims = false }},
+		{"ablate/kongs_off", func(config *bot.Config) { config.EnableKongs = false }},
+		{"ablate/preemption_off", func(config *bot.Config) { config.EnablePreemption = false }},
+		{"ablate/endgame_ev_off", func(config *bot.Config) { config.EnableEndgameEV = false }},
+		{"ablate/dingque_mc_off", func(config *bot.Config) { config.EnableDingqueMC = false }},
+		{"ablate/pimc_off", func(config *bot.Config) { config.PIMC.Enabled = false }},
+		{"ablate/pimc_on", func(config *bot.Config) { config.PIMC.Enabled = true }},
+		{"ablate/fan_potential_on", func(config *bot.Config) { config.FanPotentialWeight = 1 }},
+		{"ablate/wait_payout_on", func(config *bot.Config) { config.WaitPayoutWeight = 1 }},
+		{"ablate/wait_fan_copies", func(config *bot.Config) { config.WaitFanMode = "copies" }},
+		{"ablate/danger_exact", func(config *bot.Config) { config.Danger.Model = "exact" }},
+		{"ablate/danger_conditioned", func(config *bot.Config) { config.Danger.Sampling = "conditioned" }},
+		{"ablate/danger_exact_conditioned", func(config *bot.Config) {
+			config.Danger.Model = "exact"
+			config.Danger.Sampling = "conditioned"
+		}},
+		{"ablate/race_on", func(config *bot.Config) { config.Race.Enabled = true }},
+		{"ablate/lookahead_on", func(config *bot.Config) { config.Lookahead.Enabled = true }},
+		{"ablate/lookahead_tie_randomization", func(config *bot.Config) {
+			config.Lookahead.Enabled = true
+			config.Lookahead.TieRandomization = true
+		}},
+		{"ablate/kong_conditioned_replacement", func(config *bot.Config) { config.Kong.ConditionedReplacement = true }},
+		{"ablate/kong_full_continuation", func(config *bot.Config) { config.Kong.FullContinuation = true }},
+		{"ablate/kong_post_kong_danger", func(config *bot.Config) { config.Kong.PostKongDanger = true }},
+		{"ablate/kong_exact_rob", func(config *bot.Config) { config.Kong.ExactRob = true }},
+		{"ablate/claim_rebuild_post_claim", func(config *bot.Config) { config.Claim.RebuildPostClaim = true }},
+		{"ablate/endgame_rollout", func(config *bot.Config) { config.Endgame.Mode = "rollout" }},
+		{"ablate/endgame_rollout_wide", func(config *bot.Config) {
+			config.Endgame.Mode = "rollout"
+			config.Endgame.Rollouts = 16
+			config.Endgame.Candidates = 3
+		}},
+		{"ablate/budget_low", func(config *bot.Config) {
+			config.Budget.SafetySamples = 4
+			config.Budget.TopCandidates = 3
+			config.Budget.DingqueSamples = 8
+			config.Budget.KongSamples = 2
+		}},
+		{"ablate/budget_high", func(config *bot.Config) {
+			config.Budget.SafetySamples = 32
+			config.Budget.TopCandidates = 8
+			config.Budget.DingqueSamples = 48
+			config.Budget.KongSamples = 16
+		}},
+	}
+	evaluations := make([]*Evaluation, 0, len(variants))
+	for _, variant := range variants {
+		candidate := base
+		if variant.mutate != nil {
+			variant.mutate(&candidate)
+		}
+		evaluation, err := r.evaluate(variant.name, candidate, seeds, pool)
+		if err != nil {
+			return evaluations, err
+		}
+		logEval(evaluation)
+		evaluations = append(evaluations, evaluation)
+	}
+	return evaluations, nil
+}
+
+func logEval(evaluation *Evaluation) {
+	candidate := evaluation.Candidate
+	log.Printf("%-52s mean=%7.3f ci=[%7.3f,%7.3f] comp=%7.3f ci=[%7.3f,%7.3f] score=%7.2f base=%7.2f win=%.3f dealin=%.3f pig=%.3f ting=%.3f kong=%6.2f pong=%.2f okong=%.2f fb=%d p95=%.1f p99=%.1fms seeds=%d games=%d faults=%d adopt=%t %.1fs",
+		evaluation.Label, evaluation.PairedMean, evaluation.PairedLow, evaluation.PairedHigh,
+		evaluation.Composite, evaluation.CompositeLow, evaluation.CompositeHigh,
+		candidate.AvgScore, evaluation.Baseline.AvgScore,
+		candidate.WinRate, candidate.DealInRate, candidate.HuaZhuRate, candidate.TingRate,
+		candidate.AvgKongScore, candidate.AvgPongs, candidate.AvgExposedKong,
+		candidate.Fallbacks, candidate.DecisionP95MS, candidate.DecisionP99MS,
+		evaluation.Seeds, evaluation.Games, evaluation.FaultedGames, evaluation.Adopt,
+		evaluation.ElapsedMS/1000)
+	if evaluation.AdoptionReason != "" && !evaluation.Adopt {
+		log.Printf("%-52s adoption: %s", evaluation.Label, evaluation.AdoptionReason)
+	}
+}

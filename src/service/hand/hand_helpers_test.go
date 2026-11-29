@@ -114,9 +114,6 @@ func newTestTable(t *testing.T) *entity.Table {
 
 func testTableConfig() *entity.TableConfig {
 	return &entity.TableConfig{
-		ActionTimeoutSeconds:           10,
-		DingqueTimeoutSeconds:          20,
-		AutoStartDelaySeconds:          1,
 		DisconnectLeaveSeconds:         120,
 		PendingLeaveActionDelaySeconds: 1,
 		DisconnectScanIntervalSeconds:  10,

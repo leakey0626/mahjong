@@ -24,10 +24,31 @@ type TableViewDTO struct {
 	MySeat         int             `json:"my_seat"`
 	Seats          []SeatViewDTO   `json:"seats"`
 	Hand           *HandViewDTO    `json:"hand"`
+	PreHand        *PreHandViewDTO `json:"prehand,omitempty"`
 	TableEnded     bool            `json:"table_ended"`
 	Config         *TableConfigDTO `json:"config"`
 	MyCoins        *int64          `json:"my_coins,omitempty"`
 	Events         []EventDTO      `json:"events"`
+}
+
+// PreHandViewDTO 是发牌前的公开掷骰状态。
+type PreHandViewDTO struct {
+	HandId            string        `json:"hand_id"`
+	Stage             int64         `json:"stage"`
+	DealerSeat        int           `json:"dealer_seat"`
+	RollingSeat       int           `json:"rolling_seat"`
+	Round             int           `json:"round"`
+	Deadline          int64         `json:"deadline"`
+	Rolls             []DiceRollDTO `json:"rolls"`
+	ExchangeDirection *int64        `json:"exchange_direction,omitempty"`
+}
+
+// DiceRollDTO 是某个座位的公开掷骰结果。
+type DiceRollDTO struct {
+	SeatIndex int    `json:"seat_index"`
+	Stage     int64  `json:"stage"`
+	Round     int    `json:"round"`
+	Dice      [2]int `json:"dice"`
 }
 
 // SeatViewDTO 是牌桌座位的公开信息。
@@ -38,6 +59,7 @@ type SeatViewDTO struct {
 	Avatar       string `json:"avatar"`
 	IsBot        bool   `json:"is_bot"`
 	PendingLeave bool   `json:"pending_leave"`
+	Ready        bool   `json:"ready"`
 	Status       int64  `json:"status"`
 	DingqueSuit  int64  `json:"dingque_suit"`
 	HasDingque   bool   `json:"has_dingque"`
@@ -69,6 +91,7 @@ type HandPlayerViewDTO struct {
 	TileCount     int       `json:"tile_count"`
 	DingqueSuit   int64     `json:"dingque_suit"`
 	HasDingque    bool      `json:"has_dingque"`
+	HasExchanged  bool      `json:"has_exchanged"`
 	IsDealer      bool      `json:"is_dealer"`
 	IsActing      bool      `json:"is_acting"`
 	IsWon         bool      `json:"is_won"`
@@ -78,23 +101,27 @@ type HandPlayerViewDTO struct {
 
 // HandViewDTO 是一手牌的视图。
 type HandViewDTO struct {
-	HandId          string               `json:"hand_id"`
-	Phase           int64                `json:"phase"`
-	DealerSeat      int                  `json:"dealer_seat"`
-	ActingSeat      int                  `json:"acting_seat"`
-	Deadline        int64                `json:"deadline"`
-	DingqueDeadline int64                `json:"dingque_deadline"`
-	WallRemaining   int                  `json:"wall_remaining"`
-	Discards        [4][]TileDTO         `json:"discards"`
-	LastDiscard     *DiscardViewDTO      `json:"last_discard"`
-	MyTiles         []TileDTO            `json:"my_tiles"`
-	MyDrawnTile     *TileDTO             `json:"my_drawn_tile"`
-	Players         []HandPlayerViewDTO  `json:"players"`
-	Settlement      *SettlementDTO       `json:"settlement"`
-	ClaimWindow     *ClaimWindowDTO      `json:"claim_window"`
-	Wins            []WinDTO             `json:"wins"`
-	TurnOptions     []ClaimOptionDTO     `json:"turn_options"`
-	Scoreboard      []ScoreboardEntryDTO `json:"scoreboard"`
+	HandId              string               `json:"hand_id"`
+	Phase               int64                `json:"phase"`
+	DealerSeat          int                  `json:"dealer_seat"`
+	ActingSeat          int                  `json:"acting_seat"`
+	Deadline            int64                `json:"deadline"`
+	DingqueDeadline     int64                `json:"dingque_deadline"`
+	ExchangeDeadline    int64                `json:"exchange_deadline"`
+	WallRemaining       int                  `json:"wall_remaining"`
+	Discards            [4][]TileDTO         `json:"discards"`
+	LastDiscard         *DiscardViewDTO      `json:"last_discard"`
+	MyTiles             []TileDTO            `json:"my_tiles"`
+	MyDrawnTile         *TileDTO             `json:"my_drawn_tile"`
+	MyExchangeTiles     []TileDTO            `json:"my_exchange_tiles"`
+	MyReceivedTiles     []TileDTO            `json:"my_received_tiles"`
+	Players             []HandPlayerViewDTO  `json:"players"`
+	Settlement          *SettlementDTO       `json:"settlement"`
+	ClaimWindow         *ClaimWindowDTO      `json:"claim_window"`
+	Wins                []WinDTO             `json:"wins"`
+	TurnOptions         []ClaimOptionDTO     `json:"turn_options"`
+	TurnOptionsDeadline int64                `json:"turn_options_deadline,omitempty"`
+	Scoreboard          []ScoreboardEntryDTO `json:"scoreboard"`
 }
 
 // WinDTO 是一次胡牌的公开记录。
@@ -182,7 +209,9 @@ type FanItemDTO struct {
 type TableConfigDTO struct {
 	ActionTimeoutSeconds           int  `json:"action_timeout_seconds"`
 	DingqueTimeoutSeconds          int  `json:"dingque_timeout_seconds"`
-	AutoStartDelaySeconds          int  `json:"auto_start_delay_seconds"`
+	ClaimTimeoutSeconds            int  `json:"claim_timeout_seconds"`
+	DiceTimeoutSeconds             int  `json:"dice_timeout_seconds"`
+	ExchangeTimeoutSeconds         int  `json:"exchange_timeout_seconds"`
 	DisconnectLeaveSeconds         int  `json:"disconnect_leave_seconds"`
 	PendingLeaveActionDelaySeconds int  `json:"pending_leave_action_delay_seconds"`
 	DisconnectScanIntervalSeconds  int  `json:"disconnect_scan_interval_seconds"`

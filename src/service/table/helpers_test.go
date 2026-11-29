@@ -133,9 +133,6 @@ func newTestEnv(t *testing.T) *testEnv {
 	clock := &atomic.Int64{}
 	clock.Store(1000)
 	cfg := &entity.TableConfig{
-		ActionTimeoutSeconds:           15,
-		DingqueTimeoutSeconds:          15,
-		AutoStartDelaySeconds:          3600,
 		DisconnectLeaveSeconds:         120,
 		PendingLeaveActionDelaySeconds: 1,
 		DisconnectScanIntervalSeconds:  10,
@@ -194,6 +191,33 @@ func (e *testEnv) newActor(hostUserId int64, botCount int) (*Actor, *value.Table
 		e.t.Fatalf("bootstrap: %v", err)
 	}
 	return actor, view
+}
+
+// startLegacyActorHand arranges preconditions for tests focused on actions after the deal.
+func startLegacyActorHand(t *testing.T, actor *Actor) {
+	t.Helper()
+	now := actor.deps.Now()
+	requireNoError(t, actor.start.Start(actor.table, actor.deps.NewHandId(), now, actor))
+}
+
+func exchangeTilesForTest(t *testing.T, tiles []entity.Tile) []entity.Tile {
+	t.Helper()
+	for suit := constant.SuitWan; suit <= constant.SuitTong; suit++ {
+		if entity.CountSuit(tiles, suit) < constant.ExchangeTileCount {
+			continue
+		}
+		selected := make([]entity.Tile, 0, constant.ExchangeTileCount)
+		for _, tile := range tiles {
+			if tile.Suit == suit {
+				selected = append(selected, tile)
+				if len(selected) == constant.ExchangeTileCount {
+					return selected
+				}
+			}
+		}
+	}
+	t.Fatalf("no exchange selection in %v", tiles)
+	return nil
 }
 
 func startActor(t *testing.T, actor *Actor) {

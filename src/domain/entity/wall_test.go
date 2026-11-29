@@ -102,6 +102,81 @@ func TestEmptyNilWall(t *testing.T) {
 	if _, ok := wall.Draw(); ok {
 		t.Fatal("nil wall draw should fail")
 	}
+	if _, ok := wall.DrawBatch(1); ok {
+		t.Fatal("nil wall batch draw should fail")
+	}
+	if _, ok := wall.DrawReplacement(); ok {
+		t.Fatal("nil wall replacement draw should fail")
+	}
+}
+
+func TestWallDrawBatchAndReplacementShareRemainingTiles(t *testing.T) {
+	const tileCount = 8
+	wall := &entity.Wall{Tiles: make([]entity.Tile, tileCount)}
+	for index := range wall.Tiles {
+		wall.Tiles[index] = entity.Tile{Suit: constant.SuitWan, Rank: constant.Rank(index + 1)}
+	}
+	want := append([]entity.Tile(nil), wall.Tiles...)
+
+	batch, ok := wall.DrawBatch(4)
+	if !ok || !sameTileOrder(batch, want[:4]) {
+		t.Fatalf("batch = %v, %v, want first four tiles", batch, ok)
+	}
+	batch[0] = entity.Tile{}
+	if !sameTileOrder(wall.Tiles, want) {
+		t.Fatal("batch aliases wall order")
+	}
+	if _, ok := wall.DrawBatch(5); ok || wall.Remaining() != 4 {
+		t.Fatal("failed batch draw consumed tiles")
+	}
+
+	back, ok := wall.DrawReplacement()
+	if !ok || !back.Equal(want[7]) || wall.Remaining() != 3 {
+		t.Fatalf("replacement = %v, remaining = %d", back, wall.Remaining())
+	}
+	front, ok := wall.Draw()
+	if !ok || !front.Equal(want[4]) || wall.Remaining() != 2 {
+		t.Fatalf("front = %v, remaining = %d", front, wall.Remaining())
+	}
+	back, ok = wall.DrawReplacement()
+	if !ok || !back.Equal(want[6]) || wall.Remaining() != 1 {
+		t.Fatalf("replacement = %v, remaining = %d", back, wall.Remaining())
+	}
+	if _, ok := wall.DrawBatch(2); ok || wall.Remaining() != 1 {
+		t.Fatal("failed batch drew from an already consumed tail")
+	}
+	front, ok = wall.Draw()
+	if !ok || !front.Equal(want[5]) || !wall.Empty() {
+		t.Fatalf("last front tile = %v, remaining = %d", front, wall.Remaining())
+	}
+	if _, ok := wall.DrawReplacement(); ok {
+		t.Fatal("replacement redrew the already consumed last tile")
+	}
+	if _, ok := wall.Draw(); ok {
+		t.Fatal("front should also be exhausted")
+	}
+}
+
+func TestWallCutPreservesCircularOrder(t *testing.T) {
+	wall := entity.NewWall()
+	wall.ShuffleWith(2024)
+	original := append([]entity.Tile(nil), wall.Tiles...)
+	const cut = 84
+	if !wall.Cut(cut) || wall.Remaining() != len(original) {
+		t.Fatalf("cut failed or changed remaining count to %d", wall.Remaining())
+	}
+	if !sameTileOrder(wall.Tiles[:len(original)-cut], original[cut:]) || !sameTileOrder(wall.Tiles[len(original)-cut:], original[:cut]) {
+		t.Fatal("cut changed the circular tile order")
+	}
+	if tile, ok := wall.Draw(); !ok || !tile.Equal(original[cut]) {
+		t.Fatalf("first tile after cut = %v, want %v", tile, original[cut])
+	}
+	if wall.Cut(0) {
+		t.Fatal("cut after a draw should fail")
+	}
+	if tile, ok := wall.DrawReplacement(); !ok || !tile.Equal(original[cut-1]) {
+		t.Fatalf("first replacement after cut = %v, want %v", tile, original[cut-1])
+	}
 }
 
 func TestSortTilesAndCountSuit(t *testing.T) {

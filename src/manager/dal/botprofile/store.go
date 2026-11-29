@@ -14,9 +14,9 @@ type Store struct {
 // Identities 返回 3 只系统机器人的固定身份，用于初始化 system_bots 表。
 func Identities() []*entity.SystemBot {
 	return []*entity.SystemBot{
-		{BotID: 1, Name: "小满", Avatar: "bot-1"},
-		{BotID: 2, Name: "阿竹", Avatar: "bot-2"},
-		{BotID: 3, Name: "老井", Avatar: "bot-3"},
+		{BotID: 1, Name: "团子", Avatar: "bot-1"},
+		{BotID: 2, Name: "猫咪", Avatar: "bot-2"},
+		{BotID: 3, Name: "鹅", Avatar: "bot-3"},
 	}
 }
 

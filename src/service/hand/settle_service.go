@@ -36,7 +36,7 @@ func (s *SettleService) Settle(table *entity.Table, reason constant.HandEndReaso
 	current.DingqueDeadline = 0
 	current.ActingSeat = -1
 	current.ClaimWindow = nil
-	current.TurnOptions = nil
+	current.ClearTurnOptions()
 	current.AfterKongSeat = -1
 	table.Status = constant.TableStatusWaiting
 

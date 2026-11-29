@@ -13,6 +13,15 @@ const (
 	BotUserIDBase int64 = 1_000_000_000_000
 )
 
+// 对局各阶段的固定时限，单位为秒。
+const (
+	DiceTimeoutSeconds     = 15
+	ExchangeTimeoutSeconds = 60
+	DingqueTimeoutSeconds  = 30
+	DiscardTimeoutSeconds  = 60
+	ClaimTimeoutSeconds    = 30
+)
+
 // Suit 是麻将花色：1 万、2 条、3 筒。
 type Suit int64
 

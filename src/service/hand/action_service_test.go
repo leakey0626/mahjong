@@ -28,7 +28,7 @@ func TestDingquePhaseStartsPlaying(t *testing.T) {
 	if current.TurnSeq != 1 {
 		t.Fatalf("turn seq = %d, want 1", current.TurnSeq)
 	}
-	if got, want := current.Deadline, testNow+int64(f.table.Config.ActionTimeoutSeconds); got != want {
+	if got, want := current.Deadline, testNow+constant.DiscardTimeoutSeconds; got != want {
 		t.Fatalf("deadline = %d, want %d", got, want)
 	}
 	if current.Wall.Remaining() != constant.WallSize-constant.SeatCount*constant.HandSize-1 {
@@ -94,6 +94,48 @@ func TestDingquePhaseStartsPlaying(t *testing.T) {
 	}
 	if turn.SeatIndex != 0 || turn.TurnSeq != 1 || turn.Deadline != current.Deadline {
 		t.Fatalf("unexpected turn started payload: %+v", turn)
+	}
+}
+
+func TestPassOwnTurnOptionsPreservesDiscardTurn(t *testing.T) {
+	f := newFixture(t, 42)
+	f.startHand(t, "pass-own-turn", testNow)
+	for seat := 0; seat < constant.SeatCount; seat++ {
+		if err := f.actions.Dingque(f.table, seat, constant.SuitTiao, false, testNow, f.rec); err != nil {
+			t.Fatalf("dingque seat %d: %v", seat, err)
+		}
+	}
+	current := f.table.Hand
+	deadline := current.Deadline
+	turn := current.TurnSeq
+	drawn := *current.Players[0].LastDrawn
+	current.TurnOptions = []entity.ClaimOption{{Kind: constant.ClaimKindHu, Tile: drawn}}
+	current.TurnOptionsDeadline = testNow + constant.ClaimTimeoutSeconds
+	if err := f.actions.Pass(f.table, 1, "", testNow, f.rec); err == nil {
+		t.Fatal("non-acting player could pass someone else's options")
+	}
+	if err := f.actions.Pass(f.table, 0, "", testNow, f.rec); err != nil {
+		t.Fatalf("pass own options: %v", err)
+	}
+	if len(current.TurnOptions) != 0 || current.ActingSeat != 0 || current.Deadline != deadline || current.TurnSeq != turn {
+		t.Fatalf("pass changed the discard turn: %+v", current)
+	}
+	if err := f.actions.Claim(f.table, 0, "", constant.ClaimKindHu, drawn, testNow, f.rec); err == nil {
+		t.Fatal("passed self-draw option was still accepted")
+	}
+
+	current.TurnOptions = []entity.ClaimOption{{Kind: constant.ClaimKindHu, Tile: drawn}}
+	current.TurnOptionsDeadline = testNow + constant.ClaimTimeoutSeconds
+	requireNoError(t, f.actions.ActionTimeout(f.table, current.TurnOptionsDeadline-1, f.rec))
+	if len(current.TurnOptions) != 1 {
+		t.Fatal("turn options expired early")
+	}
+	claimDeadline := current.TurnOptionsDeadline
+	requireCode(t, f.actions.Claim(f.table, 0, "", constant.ClaimKindHu, drawn, claimDeadline, f.rec), status_code.ActionNotAllowed)
+	requireNoError(t, f.actions.ActionTimeout(f.table, claimDeadline, f.rec))
+	if len(current.TurnOptions) != 0 || current.TurnOptionsDeadline != 0 ||
+		current.Deadline != deadline || current.ActingSeat != 0 || current.TurnSeq != turn {
+		t.Fatal("expiring self-draw and kong options must preserve the original discard deadline")
 	}
 }
 
