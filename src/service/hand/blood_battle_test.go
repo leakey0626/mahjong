@@ -525,13 +525,21 @@ func TestSichuanThreeWinnersAllWon(t *testing.T) {
 	if settlement == nil || settlement.Reason != constant.HandEndReasonAllWon || len(settlement.Entries) != constant.SeatCount {
 		t.Fatalf("unexpected settlement: %+v", settlement)
 	}
-	if settlement.Entries[0].Won || settlement.Entries[0].DeltaCoins != -6 {
-		t.Fatalf("source entry unexpected: %+v", settlement.Entries[0])
+	source := settlement.Entries[0]
+	if source.Won || source.DeltaCoins != -6 || len(source.Items) != 3 {
+		t.Fatalf("source entry unexpected: %+v", source)
 	}
 	for seat := 1; seat < constant.SeatCount; seat++ {
 		entry := settlement.Entries[seat]
-		if !entry.Won || entry.DeltaCoins != 2 || entry.FanTotal != 2 || entry.Multiplier != 2 {
+		if !entry.Won || entry.DeltaCoins != 2 || entry.FanTotal != 2 || entry.Multiplier != 2 || len(entry.Items) != 1 {
 			t.Fatalf("winner entry %d unexpected: %+v", seat, entry)
+		}
+		payment, receipt := source.Items[seat-1], entry.Items[0]
+		if payment.Kind != constant.ScoreKindHu || payment.Amount != -2 || payment.CounterpartySeat == nil || *payment.CounterpartySeat != seat {
+			t.Fatalf("payment to seat %d unexpected: %+v", seat, payment)
+		}
+		if receipt.Kind != constant.ScoreKindHu || receipt.Amount != 2 || receipt.CounterpartySeat == nil || *receipt.CounterpartySeat != 0 {
+			t.Fatalf("receipt for seat %d unexpected: %+v", seat, receipt)
 		}
 	}
 	requireZeroSum(t, settlementDeltas(settlement))
@@ -568,7 +576,7 @@ func TestSichuanSelfDrawWin(t *testing.T) {
 		t.Fatalf("ledger=%d wall=%d, want 3/54", len(current.ScoreLedger), current.Wall.Remaining())
 	}
 	for _, transfer := range current.ScoreLedger {
-		if transfer.ToSeat != 0 || transfer.Amount != 4 || transfer.Kind != constant.ScoreKindHu {
+		if transfer.ToSeat != 0 || transfer.Amount != 4 || transfer.Kind != constant.ScoreKindZimo {
 			t.Fatalf("unexpected transfer: %+v", transfer)
 		}
 	}
@@ -611,9 +619,22 @@ func TestSichuanConcealedKong(t *testing.T) {
 	}
 	huOption := requireClaimOption(t, current.TurnOptions, constant.ClaimKindHu, replacement)
 	requireFan(t, huOption.Fans, "杠上花")
+	for _, fan := range huOption.Fans {
+		if fan.Name == "门清" {
+			t.Fatalf("concealed kong still qualifies for 门清: %+v", huOption.Fans)
+		}
+	}
 	assertConservation(t, f.table)
 
 	requireNoError(t, f.actions.Claim(f.table, 0, "", constant.ClaimKindHu, replacement, testNow, f.rec))
+	if len(current.ScoreLedger) != 6 {
+		t.Fatalf("score ledger = %d entries, want 6", len(current.ScoreLedger))
+	}
+	for _, transfer := range current.ScoreLedger[3:] {
+		if transfer.Kind != constant.ScoreKindZimo {
+			t.Fatalf("kong replacement self draw recorded as kind %d", transfer.Kind)
+		}
+	}
 	drawn := current.Players[1].LastDrawn
 	if drawn == nil || !drawn.Equal(front) {
 		t.Fatalf("ordinary draw after kong = %v, want front tile %v", drawn, front)

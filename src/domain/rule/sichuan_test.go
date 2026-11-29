@@ -239,10 +239,10 @@ func TestEvaluateFanPatterns(t *testing.T) {
 			wantPattern: "平胡",
 		},
 		{
-			name:        "dui dui hu",
+			name:        "peng peng hu",
 			concealed:   "111w222w333w444t55t",
 			wantTotal:   3,
-			wantPattern: "对对胡",
+			wantPattern: "碰碰胡",
 		},
 		{
 			name:        "qing yi se",
@@ -294,11 +294,25 @@ func TestEvaluateFanPatterns(t *testing.T) {
 			wantPattern: "清对",
 		},
 		{
-			name:        "four concealed kongs stay men qing",
+			name:        "four concealed kongs exclude men qing and jin gou diao",
 			concealed:   "55t",
 			melds:       []entity.Meld{testKong(constant.MeldKindKongConcealed, constant.SuitWan, 1), testKong(constant.MeldKindKongConcealed, constant.SuitWan, 2), testKong(constant.MeldKindKongConcealed, constant.SuitWan, 3), testKong(constant.MeldKindKongConcealed, constant.SuitWan, 4)},
-			wantTotal:   7,
-			wantPattern: "对对胡",
+			wantTotal:   6,
+			wantPattern: "碰碰胡",
+		},
+		{
+			name:        "exposed kong excludes men qing",
+			concealed:   "123w456w789w55t",
+			melds:       []entity.Meld{testKong(constant.MeldKindKongExposed, constant.SuitTiao, 1)},
+			wantTotal:   2,
+			wantPattern: "平胡",
+		},
+		{
+			name:        "added kong excludes men qing",
+			concealed:   "123w456w789w55t",
+			melds:       []entity.Meld{testKong(constant.MeldKindKongAdded, constant.SuitTiao, 1)},
+			wantTotal:   2,
+			wantPattern: "平胡",
 		},
 		{
 			name:        "duan yao jiu",

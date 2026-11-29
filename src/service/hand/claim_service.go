@@ -489,7 +489,7 @@ func (a *ActionService) selfDrawWin(table *entity.Table, current *entity.Hand, s
 			FromSeat: payer,
 			ToSeat:   seat,
 			Amount:   win.Multiplier,
-			Kind:     constant.ScoreKindHu,
+			Kind:     constant.ScoreKindZimo,
 		})
 	}
 	current.ClearTurnOptions()

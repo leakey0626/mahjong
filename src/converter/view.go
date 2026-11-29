@@ -231,8 +231,9 @@ func toScoreItemsDTO(items []value.ScoreItem) []httpapi.ScoreItemDTO {
 	result := make([]httpapi.ScoreItemDTO, 0, len(items))
 	for _, item := range items {
 		result = append(result, httpapi.ScoreItemDTO{
-			Kind:   int64(item.Kind),
-			Amount: item.Amount,
+			Kind:             int64(item.Kind),
+			Amount:           item.Amount,
+			CounterpartySeat: item.CounterpartySeat,
 		})
 	}
 	return result

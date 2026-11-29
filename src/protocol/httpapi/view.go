@@ -201,8 +201,9 @@ type SettlementEntryDTO struct {
 
 // ScoreItemDTO 是一笔有符号收支。
 type ScoreItemDTO struct {
-	Kind   int64 `json:"kind"`
-	Amount int64 `json:"amount"`
+	Kind             int64 `json:"kind"`
+	Amount           int64 `json:"amount"`
+	CounterpartySeat *int  `json:"counterparty_seat,omitempty"`
 }
 
 // FanItemDTO 是一种番型的名称与番数。

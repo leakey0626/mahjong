@@ -7,8 +7,9 @@ import (
 
 // ScoreItem 是结算明细中的一笔有符号收支，收为正、付为负。
 type ScoreItem struct {
-	Kind   constant.ScoreKind
-	Amount int64
+	Kind             constant.ScoreKind
+	Amount           int64
+	CounterpartySeat *int
 }
 
 // SettlementEntry 是一名玩家在本手中的结算结果。

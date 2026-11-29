@@ -293,7 +293,7 @@
 
 - `session_delta`：该座位在本桌的累计净分（含机器人，公开，可负）。
 - `hand.scoreboard` 在本手进行中只汇总公开杠分，结算后显示本手净分。`seats[].session_delta` 是本桌累计净分。
-- `hand.settlement` 是本手最终结算，含每人 `delta_coins`、番型明细、查叫和查花猪明细。结算详情使用 `hand.players` 中的本手玩家，即使本手结束后座位已经换人。
+- `hand.settlement` 是本手最终结算，含每人 `delta_coins`、番型明细、查叫和查花猪明细。点炮胡的 `items[]` 含 `counterparty_seat`，收分时指点炮者，付分时指胡牌者。结算详情使用 `hand.players` 中的本手玩家，即使本手结束后座位已经换人。
 - 私有事件（21 发牌、24 摸牌）只发给事件发生时的持牌账号。补位玩家不能读取前任的私有事件，因此不同观察者的 `events` 序号可能有空洞。
 - `snapshot=1` 或 `sinceSeq >= view.seq` 时 `events` 为空数组。
 
@@ -303,7 +303,7 @@
 - `claim_window` 公开来源和牌面。只有能鸣牌且尚未响应的玩家会收到 `options` 和非零 `deadline`。`responded` 和 `my_response` 为本人视角。鸣牌开始事件的 `deadline` 对所有观察者为 0。
 - 换三张期间 `exchange_deadline` 给出截止时间，`players[].has_exchanged` 标记各席是否提交。只有本人视图包含 `my_exchange_tiles` 和 `my_received_tiles`，换入牌在四席全部提交后同时生效。
 - 定缺期间 `has_dingque` 公开，`dingque_suit` 只对选牌者本人可见。对其他人，事件 22 的 `suit` 为 `-1`。四席定缺全部完成后，事件 23 的 `suits` 按绝对座位顺序公布四席的花色，快照也同步公开。
-- `melds`、`is_won` 和 `wins[].tile` 公开。本手进行时，其他玩家的 `wins` 和 `HuDeclared` 事件只公开胡牌事实，不带实际番型、总番或倍数，`wins` 也不提供付款座位。本手结束后提供完整结算。
+- `melds`、`is_won` 和 `wins` 中的胡牌张、`self_draw`、`from_seat` 公开。本手进行时，其他玩家的 `wins` 和 `HuDeclared` 事件不带实际番型、总番或倍数，`wins` 也不提供付款座位。本手结束后提供完整结算。
 - `revealed_tiles` 在本手结算后填充。点炮胡和抢杠胡的胡牌张追加在本人的亮牌末尾，自摸牌已经在手牌里。开始下一手掷骰时，旧手的结算仍可用，旧手的牌面从视图清除。
 - 牌墙摸尽后，最后一次弃牌只允许胡。无人胡时直接进入荒庄结算。
 - `my_tiles` / `my_drawn_tile` 只含本人手牌。

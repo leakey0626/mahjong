@@ -81,12 +81,12 @@ func (s *Sichuan) Settle(table *entity.Table, hand *entity.Hand, reason constant
 		if transfer.FromSeat >= 0 && transfer.FromSeat < constant.SeatCount {
 			entries[transfer.FromSeat].DeltaCoins -= amount
 			entries[transfer.FromSeat].Items = append(entries[transfer.FromSeat].Items,
-				value.ScoreItem{Kind: transfer.Kind, Amount: -amount})
+				scoreTransferItem(transfer.Kind, -amount, transfer.ToSeat))
 		}
 		if transfer.ToSeat >= 0 && transfer.ToSeat < constant.SeatCount {
 			entries[transfer.ToSeat].DeltaCoins += amount
 			entries[transfer.ToSeat].Items = append(entries[transfer.ToSeat].Items,
-				value.ScoreItem{Kind: transfer.Kind, Amount: amount})
+				scoreTransferItem(transfer.Kind, amount, transfer.FromSeat))
 		}
 	}
 
@@ -104,6 +104,14 @@ func (s *Sichuan) Settle(table *entity.Table, hand *entity.Hand, reason constant
 	}
 
 	return &value.Settlement{HandId: hand.Id, Reason: reason, Entries: entries}
+}
+
+func scoreTransferItem(kind constant.ScoreKind, amount int64, counterpartySeat int) value.ScoreItem {
+	item := value.ScoreItem{Kind: kind, Amount: amount}
+	if kind == constant.ScoreKindHu && counterpartySeat >= 0 && counterpartySeat < constant.SeatCount {
+		item.CounterpartySeat = &counterpartySeat
+	}
+	return item
 }
 
 func (s *Sichuan) applyCheck(table *entity.Table, hand *entity.Hand, entries []value.SettlementEntry) {

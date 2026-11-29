@@ -23,7 +23,7 @@ func standardCandidate(allTriplets bool, sameSuit bool) fanCandidate {
 	case sameSuit:
 		return fanCandidate{name: "清一色", fan: 3}
 	case allTriplets:
-		return fanCandidate{name: "对对胡", fan: 2}
+		return fanCandidate{name: "碰碰胡", fan: 2}
 	default:
 		return fanCandidate{name: "平胡", fan: 1}
 	}
@@ -57,7 +57,7 @@ func evaluateFan(concealed []entity.Tile, melds []entity.Meld, input value.WinIn
 	simple := allSimpleRanks(full)
 	roots := countRoots(full)
 	exposed := exposedMeldCount(melds)
-	menqing := exposed == 0
+	menqing := len(melds) == 0
 	jingou := exposed == maxMeldCount && len(concealed) == 2 && shape.standard
 
 	candidates := make([]fanCandidate, 0, 2)

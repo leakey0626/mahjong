@@ -1,6 +1,7 @@
 package converter
 
 import (
+	"encoding/json"
 	"testing"
 
 	"mahjong/src/constant"
@@ -8,6 +9,22 @@ import (
 	"mahjong/src/domain/value"
 	"mahjong/src/protocol/httpapi"
 )
+
+func TestToScoreItemsDTOKeepsSeatZero(t *testing.T) {
+	firstSeat := 0
+	items := toScoreItemsDTO([]value.ScoreItem{
+		{Kind: constant.ScoreKindHu, Amount: 2, CounterpartySeat: &firstSeat},
+		{Kind: constant.ScoreKindZimo, Amount: -4},
+	})
+	data, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"kind":4,"amount":2,"counterparty_seat":0},{"kind":5,"amount":-4}]`
+	if string(data) != want {
+		t.Fatalf("score items = %s, want %s", data, want)
+	}
+}
 
 func TestTableViewAdvertisesFixedTiming(t *testing.T) {
 	view := ToTableView(&value.TableView{Config: &entity.TableConfig{}})
