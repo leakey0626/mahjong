@@ -255,6 +255,7 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 	var (
 		bestWinRate float64
 		bestThreat  float64
+		bestSeat    = -1
 		pongRisk    float64
 		kongRisk    float64
 	)
@@ -282,6 +283,7 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 		if rate := float64(wins) / total; rate > bestWinRate {
 			bestWinRate = rate
 			bestThreat = s.threat[seat]
+			bestSeat = seat
 		}
 		if rate := float64(holdsPair) / total; rate > pongRisk {
 			pongRisk = rate
@@ -306,6 +308,46 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 			value *= 1.1
 			break
 		}
+	}
+	return s.applyReadMultipliers(value, bestSeat, tile)
+}
+
+func (s *safetySampler) sujiSafe(seat int, tile entity.Tile) bool {
+	if !tile.Valid() || seat < 0 || seat >= constant.SeatCount {
+		return false
+	}
+	for _, discard := range s.observation.Discards[seat] {
+		if !discard.Valid() || discard.Suit != tile.Suit {
+			continue
+		}
+		diff := int(discard.Rank) - int(tile.Rank)
+		if diff == 3 || diff == -3 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *safetySampler) applyReadMultipliers(value float64, sujiSeat int, tile entity.Tile) float64 {
+	if value == 0 || !tile.Valid() {
+		return value
+	}
+	danger := s.config.Danger
+	if danger.SujiPenalty > 0 && s.sujiSafe(sujiSeat, tile) {
+		value *= 1 - danger.SujiPenalty
+	}
+	if danger.VisibleWallPenalty > 0 && visibleCounts(s.observation)[kindIndex(tile)] >= 3 {
+		value *= 1 - danger.VisibleWallPenalty
+	}
+	if danger.ProgressWeight > 0 {
+		progress := 1 - float64(s.observation.WallRemaining)/float64(constant.WallSize)
+		if progress < 0 {
+			progress = 0
+		}
+		if progress > 1 {
+			progress = 1
+		}
+		value *= 1 + danger.ProgressWeight*progress
 	}
 	return value
 }
@@ -390,7 +432,7 @@ func (s *safetySampler) exactDanger(tile entity.Tile, afterKong bool) float64 {
 	value *= s.config.Danger.ExactScale
 	pongRisk, kongRisk := s.claimRisks(tile)
 	value += pongRisk*s.config.Danger.PongRiskWeight + kongRisk*s.config.Danger.KongRiskWeight
-	return value
+	return s.applyReadMultipliers(value, -1, tile)
 }
 
 func (s *safetySampler) claimRisks(tile entity.Tile) (float64, float64) {

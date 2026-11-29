@@ -41,13 +41,17 @@ type DangerConfig struct {
 	PongRiskWeight         float64 `json:"pong_risk_weight"`
 	KongRiskWeight         float64 `json:"kong_risk_weight"`
 	ThreatFeatures         bool    `json:"threat_features"`
+	SujiPenalty            float64 `json:"suji_penalty,omitempty"`
+	VisibleWallPenalty     float64 `json:"visible_wall_penalty,omitempty"`
+	ProgressWeight         float64 `json:"progress_weight,omitempty"`
 }
 
 // EndgameConfig 控制尾盘决策模式与 rollout 预算。
 type EndgameConfig struct {
-	Mode       string `json:"mode"`
-	Rollouts   int    `json:"rollouts"`
-	Candidates int    `json:"candidates"`
+	Mode           string `json:"mode"`
+	Rollouts       int    `json:"rollouts"`
+	Candidates     int    `json:"candidates"`
+	SimulateClaims bool   `json:"simulate_claims,omitempty"`
 }
 
 // KongConfig 控制杠后补牌、续行估值、杠后危险与抢杠风险。
@@ -156,7 +160,7 @@ func DefaultConfig() Config {
 			KongSamples:     8,
 			TopCandidates:   8,
 			DingqueHorizon:  12,
-			DecisionLimitMS: 1200,
+			DecisionLimitMS: 5000,
 		},
 		PIMC: PIMCConfig{
 			Enabled:       false,
@@ -316,6 +320,12 @@ func (d DangerConfig) validate() error {
 	}
 	if d.ExactScale < 0 || d.PongRiskWeight < 0 || d.KongRiskWeight < 0 {
 		return errors.New("danger weights must not be negative")
+	}
+	if d.SujiPenalty < 0 || d.SujiPenalty > 1 || d.VisibleWallPenalty < 0 || d.VisibleWallPenalty > 1 {
+		return errors.New("danger read penalties must be in [0,1]")
+	}
+	if d.ProgressWeight < 0 {
+		return errors.New("danger progress weight must not be negative")
 	}
 	return nil
 }

@@ -92,11 +92,10 @@ func (d *advancedBotDecider) contextErrors() []error {
 	return append([]error(nil), d.ctxErrs...)
 }
 
-func TestBotWaitCapsDecisionAndUsesFallback(t *testing.T) {
+func TestBotDelayDoesNotCapDecision(t *testing.T) {
 	env := newTestEnv(t)
-	delay := 500 * time.Millisecond
-	env.deps.BotDelay = func() time.Duration { return delay }
-	env.deps.BotDecider = &advancedBotDecider{delay: 3 * time.Second}
+	env.deps.BotDelay = func() time.Duration { return 50 * time.Millisecond }
+	env.deps.BotDecider = &advancedBotDecider{delay: 200 * time.Millisecond}
 	actor, _ := env.newActor(100, 3)
 	startLegacyActorHand(t, actor)
 	current := actor.table.Hand
@@ -107,15 +106,46 @@ func TestBotWaitCapsDecisionAndUsesFallback(t *testing.T) {
 	actor.launchBot(ctx, "test-dingque", 1, current, bot.TaskKindDingque, "", current.DingqueDeadline)
 	select {
 	case result := <-actor.internals:
-		if time.Since(start) < delay || !errors.Is(result.err, context.DeadlineExceeded) {
-			t.Fatalf("bot budget was ignored: %+v", result)
+		if elapsed := time.Since(start); elapsed < 200*time.Millisecond {
+			t.Fatalf("decision delivered after %v, before the decider finished", elapsed)
+		}
+		if result.err != nil {
+			t.Fatalf("pacing delay capped the decision: %v", result.err)
 		}
 		actor.handleBotResult(ctx, result)
 	case <-time.After(2 * time.Second):
-		t.Fatal("bot waited for the slow decider")
+		t.Fatal("bot decision did not arrive")
 	}
-	if !current.PlayerAt(1).HasDingque {
-		t.Fatal("bot did not use the mechanical decision after its budget elapsed")
+	player := current.PlayerAt(1)
+	if !player.HasDingque || player.DingqueSuit != constant.SuitTong {
+		t.Fatalf("decider output was not applied: %+v", player)
+	}
+}
+
+func TestBotDelayPacesFastDecision(t *testing.T) {
+	env := newTestEnv(t)
+	delay := 120 * time.Millisecond
+	env.deps.BotDelay = func() time.Duration { return delay }
+	env.deps.BotDecider = &advancedBotDecider{}
+	actor, _ := env.newActor(100, 3)
+	startLegacyActorHand(t, actor)
+	current := actor.table.Hand
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	start := time.Now()
+	actor.launchBot(ctx, "test-dingque", 1, current, bot.TaskKindDingque, "", current.DingqueDeadline)
+	select {
+	case result := <-actor.internals:
+		if elapsed := time.Since(start); elapsed < delay {
+			t.Fatalf("bot acted after %v, want at least %v", elapsed, delay)
+		}
+		if result.err != nil {
+			t.Fatalf("fast decision failed: %v", result.err)
+		}
+		actor.handleBotResult(ctx, result)
+	case <-time.After(2 * time.Second):
+		t.Fatal("bot decision did not arrive")
 	}
 }
 

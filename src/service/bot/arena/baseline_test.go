@@ -8,15 +8,20 @@ import (
 )
 
 const (
-	goldenProductionFingerprint = "793f90bdecf389d086ef79ddc89edf7695bd1450b4bff0e608eb144bd327434a"
-	goldenEfficiencyFingerprint = "080bb8e6279568cc162cfe5f28cf91f6490db4f59acd119d342430aa2ff8be45"
+	goldenProductionFingerprint = "fa34ef3535d05b8d2c61c5f64ee4d7fe8e9798f6c30d4eb0d1cec080f1c035d6"
+	goldenBalancedV2Fingerprint = "51a29326b8eadbefa7a2d5bc8b8488281af87d7db6b7bf67cb73a630e724361d"
+	goldenEfficiencyFingerprint = "6d16e9f7d6246597e9491cccddd661650ee99e181f4cbc98f19cb351fce6ccac"
 )
 
 func TestFrozenConfigFingerprints(t *testing.T) {
 	production := FrozenProductionConfig()
+	balancedV2 := FrozenBalancedV2Config()
 	efficiency := FrozenEfficiencyConfig()
 	if got := production.Fingerprint(); got != goldenProductionFingerprint {
 		t.Fatalf("production fingerprint = %s, want %s", got, goldenProductionFingerprint)
+	}
+	if got := balancedV2.Fingerprint(); got != goldenBalancedV2Fingerprint {
+		t.Fatalf("balanced-v2 fingerprint = %s, want %s", got, goldenBalancedV2Fingerprint)
 	}
 	if got := efficiency.Fingerprint(); got != goldenEfficiencyFingerprint {
 		t.Fatalf("efficiency fingerprint = %s, want %s", got, goldenEfficiencyFingerprint)
@@ -27,8 +32,14 @@ func TestFrozenConfigFingerprints(t *testing.T) {
 		!production.EnableClaims || !production.EnableKongs || !production.EnablePreemption ||
 		!production.EnableEndgameEV || production.Budget.SafetySamples != 16 ||
 		production.FanPotentialWeight != 1 || production.Endgame.Mode != "rollout" ||
-		!production.Kong.FullContinuation {
+		!production.Kong.FullContinuation || production.Budget.DecisionLimitMS != 5000 {
 		t.Fatalf("unexpected production snapshot: %+v", production)
+	}
+	if balancedV2.Version != "balanced-v2" || balancedV2.FanPotentialWeight != 0 ||
+		balancedV2.Endgame.Mode != "dict" || balancedV2.Kong.FullContinuation ||
+		balancedV2.DefenseWeight != production.DefenseWeight ||
+		balancedV2.Budget.DecisionLimitMS != 5000 {
+		t.Fatalf("unexpected balanced-v2 snapshot: %+v", balancedV2)
 	}
 	if efficiency.Version != "efficiency" || efficiency.DefenseWeight != 0 || efficiency.FanWeight != 4 ||
 		efficiency.EnableClaims || efficiency.EnableKongs || efficiency.EnablePreemption ||
@@ -37,6 +48,24 @@ func TestFrozenConfigFingerprints(t *testing.T) {
 	}
 	if EfficiencyConfig().Fingerprint() != efficiency.Fingerprint() {
 		t.Fatalf("EfficiencyConfig drifted from FrozenEfficiencyConfig")
+	}
+	aggressive := FrozenAggressiveConfig()
+	aggressiveStyle := aggressive.Version == "aggressive" &&
+		aggressive.DefenseWeight < production.DefenseWeight &&
+		aggressive.FanWeight > production.FanWeight &&
+		aggressive.ClaimMargin < production.ClaimMargin &&
+		aggressive.FanPotentialWeight > production.FanPotentialWeight
+	if !aggressiveStyle {
+		t.Fatalf("unexpected aggressive snapshot: %+v", aggressive)
+	}
+	defensive := FrozenDefensiveConfig()
+	defensiveStyle := defensive.Version == "defensive" &&
+		defensive.DefenseWeight > production.DefenseWeight &&
+		defensive.FanWeight < production.FanWeight &&
+		defensive.ClaimMargin > production.ClaimMargin &&
+		defensive.FanPotentialWeight < production.FanPotentialWeight
+	if !defensiveStyle {
+		t.Fatalf("unexpected defensive snapshot: %+v", defensive)
 	}
 }
 

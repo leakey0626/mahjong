@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	botDecisionTimeout       = 5 * time.Second
+	botDecisionTimeout       = 5500 * time.Millisecond
 	releaseRetryDelaySeconds = int64(5)
 )
 
@@ -312,18 +312,25 @@ func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *en
 			windowId: windowId,
 			deadline: deadline,
 		}
+		var (
+			decided chan internalEvent
+			safety  <-chan time.Time
+		)
+		if task != bot.TaskKindClaim || advanced {
+			decided = make(chan internalEvent, 1)
+			timer := time.NewTimer(botDecisionTimeout)
+			defer timer.Stop()
+			safety = timer.C
+			go func(decision internalEvent) {
+				decisionCtx, cancel := context.WithTimeout(runCtx, botDecisionTimeout)
+				defer cancel()
+				decision.decision, decision.err = decideBot(decisionCtx, decider, observation)
+				decided <- decision
+			}(event)
+		}
 		if delay > 0 {
 			timer := time.NewTimer(delay)
 			defer timer.Stop()
-			decisionCtx, cancel := context.WithTimeout(runCtx, delay)
-			defer cancel()
-			decided := make(chan internalEvent, 1)
-			go func(decision internalEvent) {
-				if task != bot.TaskKindClaim || advanced {
-					decision.decision, decision.err = decideBot(decisionCtx, decider, observation)
-				}
-				decided <- decision
-			}(event)
 			select {
 			case <-timer.C:
 			case <-runCtx.Done():
@@ -331,15 +338,17 @@ func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *en
 			case <-a.done:
 				return
 			}
+		}
+		if decided != nil {
 			select {
 			case event = <-decided:
-			default:
+			case <-safety:
 				event.err = context.DeadlineExceeded
+			case <-runCtx.Done():
+				return
+			case <-a.done:
+				return
 			}
-		} else if task != bot.TaskKindClaim || advanced {
-			decisionCtx, cancel := context.WithTimeout(runCtx, botDecisionTimeout)
-			defer cancel()
-			event.decision, event.err = decideBot(decisionCtx, decider, observation)
 		}
 		select {
 		case a.internals <- event:

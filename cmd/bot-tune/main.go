@@ -37,6 +37,7 @@ type report struct {
 	Selection            string        `json:"selection"`
 	MinEffect            float64       `json:"min_effect"`
 	MaxP95MS             float64       `json:"max_p95_ms"`
+	MaxP99MS             float64       `json:"max_p99_ms"`
 	TrainSeeds           int           `json:"train_seeds"`
 	ValSeeds             int           `json:"val_seeds"`
 	TestSeeds            int           `json:"test_seeds"`
@@ -51,7 +52,7 @@ type report struct {
 }
 
 func main() {
-	mode := flag.String("mode", "sweep", "sweep|search|ablate|validate|h2h")
+	mode := flag.String("mode", "sweep", "sweep|search|ablate|validate|h2h|eval")
 	workers := flag.Int("workers", runtime.NumCPU(), "parallel workers")
 	trainSeeds := flag.Int("train-seeds", 80, "train seed count for sweep")
 	valSeeds := flag.Int("val-seeds", 120, "validation seed count for search/ablate")
@@ -60,16 +61,18 @@ func main() {
 	configPath := flag.String("config", "", "candidate config JSON overlay")
 	configBase := flag.String("config-base", "", "candidate base config: production|default|<path>")
 	out := flag.String("out", "bot-tune-report.json", "report output path")
-	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|configured:<path>")
+	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v2|aggressive|defensive|configured:<path>")
 	opponentName := flag.String("opponent", "", "legacy alias for -opponents")
 	poolConfigPath := flag.String("pool-config", "", "legacy opponent config for -opponent configured")
-	seeds := flag.Int("seeds", 2000, "h2h seed count")
-	seedOffset := flag.Int64("seed-offset", h2hOffset, "h2h seed offset")
+	seeds := flag.Int("seeds", 2000, "h2h/eval seed count")
+	seedOffset := flag.Int64("seed-offset", h2hOffset, "h2h/eval seed offset")
 	deterministic := flag.Bool("deterministic", false, "deterministic decision budget (default true unless set)")
 	bootstrapMode := flag.String("bootstrap", "seed", "bootstrap method: seed|iid")
 	bootstrapIters := flag.Int("bootstrap-iterations", 2000, "bootstrap iterations")
 	minEffect := flag.Float64("min-effect", 0, "minimum paired mean effect for adoption")
 	maxP95 := flag.Float64("max-p95-ms", 0, "p95 latency guard in ms (0=off)")
+	maxP99 := flag.Float64("max-p99-ms", 0, "p99 latency guard in ms (0=off)")
+	adopt := flag.Bool("adopt", false, "apply the adoption gate in eval mode")
 	progressEvery := flag.Int("progress-every", 0, "log every N seeds (0=off)")
 	dumpSeedDiffs := flag.String("dump-seed-diffs", "", "write primary per-seed diffs JSONL")
 	selection := flag.String("selection", "lower", "sweep/search selection: lower|composite")
@@ -91,7 +94,7 @@ func main() {
 		log.Fatalf("unknown bootstrap method %q", *bootstrapMode)
 	}
 	switch *mode {
-	case "sweep", "search", "ablate", "validate", "h2h":
+	case "sweep", "search", "ablate", "validate", "h2h", "eval":
 	default:
 		log.Fatalf("unknown mode %q", *mode)
 	}
@@ -122,8 +125,9 @@ func main() {
 	runner.bootstrapMethod = *bootstrapMode
 	runner.minEffect = *minEffect
 	runner.maxP95MS = *maxP95
+	runner.maxP99MS = *maxP99
 	runner.selection = *selection
-	runner.adoptionEnabled = *mode == "h2h"
+	runner.adoptionEnabled = *mode == "h2h" || (*mode == "eval" && *adopt)
 	runner.progressEvery = *progressEvery
 
 	started := time.Now()
@@ -142,6 +146,7 @@ func main() {
 		Selection:            *selection,
 		MinEffect:            *minEffect,
 		MaxP95MS:             *maxP95,
+		MaxP99MS:             *maxP99,
 		TrainSeeds:           *trainSeeds,
 		ValSeeds:             *valSeeds,
 		TestSeeds:            *testSeeds,
@@ -255,6 +260,15 @@ func main() {
 				result.Evaluations = append(result.Evaluations, evaluation)
 			}
 		}
+	case "eval":
+		evalSeeds := makeSeeds(*seeds, *seedOffset)
+		evaluation, evalErr := runner.evaluate("eval/candidate-vs-"+pool.name, base, evalSeeds, pool)
+		if evalErr != nil {
+			log.Fatalf("eval: %v", evalErr)
+		}
+		logEval(evaluation)
+		result.Primary = evaluation
+		result.Evaluations = append(result.Evaluations, evaluation)
 	}
 
 	finished := time.Now()
@@ -306,7 +320,7 @@ func resolvePool(mode, spec, legacyName, legacyConfigPath string) (opponentPool,
 	}
 	if spec == "" && legacyName == "" {
 		switch mode {
-		case "h2h":
+		case "h2h", "eval":
 			spec = "production"
 		default:
 			spec = "mechanical"
@@ -348,6 +362,12 @@ func resolveSeatSpec(part, legacyConfigPath string) (seatSpec, error) {
 		return engineSpec("efficiency", arena.FrozenEfficiencyConfig()), nil
 	case part == "production":
 		return engineSpec("production", arena.FrozenProductionConfig()), nil
+	case part == "balanced_v2", part == "v2":
+		return engineSpec("balanced_v2", arena.FrozenBalancedV2Config()), nil
+	case part == "aggressive":
+		return engineSpec("aggressive", arena.FrozenAggressiveConfig()), nil
+	case part == "defensive":
+		return engineSpec("defensive", arena.FrozenDefensiveConfig()), nil
 	case part == "configured":
 		if legacyConfigPath == "" {
 			return seatSpec{}, fmt.Errorf("configured seat requires configured:<path> or -pool-config")
@@ -396,9 +416,9 @@ func validatePool(pool opponentPool) error {
 
 func defaultLeaguePool() (opponentPool, error) {
 	return leaguePool("league", []seatSpec{
-		engineSpec("efficiency", arena.FrozenEfficiencyConfig()),
 		engineSpec("production", arena.FrozenProductionConfig()),
-		mechanicalSpec(),
+		engineSpec("aggressive", arena.FrozenAggressiveConfig()),
+		engineSpec("defensive", arena.FrozenDefensiveConfig()),
 		engineSpec("efficiency", arena.FrozenEfficiencyConfig()),
 	})
 }

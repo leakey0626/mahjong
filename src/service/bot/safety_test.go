@@ -214,6 +214,78 @@ func TestMaxDangerIgnoresAfterKong(t *testing.T) {
 	}
 }
 
+func readDangerFixture() (*safetySampler, entity.Tile) {
+	observation := safetyObservation()
+	hand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+		tilesOf(constant.SuitTiao, 5, 5, 3, 4),
+	)
+	return manualSampler(observation, nil, hand), tile(constant.SuitTiao, 5)
+}
+
+func TestDangerReadSujiPenalty(t *testing.T) {
+	sampler, winTile := readDangerFixture()
+	base := sampler.danger(winTile)
+	if base <= 0 {
+		t.Fatalf("fixture danger = %v, want positive", base)
+	}
+	sampler.config.Danger.SujiPenalty = 0.5
+	if reduced := sampler.danger(winTile); reduced != base*0.5 {
+		t.Fatalf("suji danger = %v, want %v", reduced, base*0.5)
+	}
+
+	otherObservation := safetyObservation()
+	otherObservation.Discards[1] = tilesOf(constant.SuitTong, 1, 2, 3, 4, 5, 6)
+	otherHand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+		tilesOf(constant.SuitTiao, 5, 5, 3, 4),
+	)
+	otherSampler := manualSampler(otherObservation, nil, otherHand)
+	baseOther := otherSampler.danger(winTile)
+	if baseOther <= 0 {
+		t.Fatalf("no-suji fixture danger = %v, want positive", baseOther)
+	}
+	otherSampler.config.Danger.SujiPenalty = 0.5
+	if otherSampler.danger(winTile) != baseOther {
+		t.Fatalf("suji penalty applied without suji evidence")
+	}
+}
+
+func TestDangerReadVisibleWallPenalty(t *testing.T) {
+	sampler, winTile := readDangerFixture()
+	base := sampler.danger(winTile)
+	sampler.observation.OwnTiles = tilesOf(constant.SuitTiao, 5, 5)
+	sampler.config.Danger.VisibleWallPenalty = 0.5
+	if reduced := sampler.danger(winTile); reduced != base*0.5 {
+		t.Fatalf("visible-wall danger = %v, want %v", reduced, base*0.5)
+	}
+	sampler.observation.OwnTiles = nil
+	if unchanged := sampler.danger(winTile); unchanged != base {
+		t.Fatalf("visible-wall danger without wall = %v, want %v", unchanged, base)
+	}
+}
+
+func TestDangerReadProgressWeight(t *testing.T) {
+	sampler, winTile := readDangerFixture()
+	base := sampler.danger(winTile)
+	if base <= 0 {
+		t.Fatalf("fixture danger = %v, want positive", base)
+	}
+	sampler.observation.WallRemaining = 100
+	sampler.config.Danger.ProgressWeight = 1
+	early := sampler.danger(winTile)
+	sampler.observation.WallRemaining = 4
+	late := sampler.danger(winTile)
+	if late <= early {
+		t.Fatalf("late danger %v <= early %v", late, early)
+	}
+	earlyFactor := 1 + float64(1-float64(100)/float64(constant.WallSize))
+	lateFactor := 1 + float64(1-float64(4)/float64(constant.WallSize))
+	if late != base*lateFactor || early != base*earlyFactor {
+		t.Fatalf("progress scaling late=%v early=%v base=%v", late, early, base)
+	}
+}
+
 func manualSampler(observation Observation, rules rule.Engine, hands ...[]entity.Tile) *safetySampler {
 	sampler := &safetySampler{
 		observation: observation,

@@ -50,18 +50,19 @@
 
 - `Observation` 只含自己的手牌/摸牌、公开弃牌/副露/定缺/手牌数、已胡明牌与公开账本，不含牌墙顺序和其他玩家手牌。
 - 定缺：枚举三门，按清缺后的向听/有效进张/番值打分；`EnableDingqueMC` 可换成摸牌采样版，默认关闭。
-- 出牌：向听（含七对）+ 有效进张 + 精确番值（调 `rule.EvaluateWin`）+ 未听牌时的番潜力；对 top 候选用不可见牌池无放回采样估计点炮危险；尾盘默认用有界 rollout：枚举候选弃牌，按采样隐藏手牌与牌墙把剩余牌墙打完（含初始弃牌胡、一炮多响、最后一张海底），用 `rule.Settle` 精确结算查大叫/花猪，取期望最高者；超时或平局回退「避免花猪 > 保持听牌 > 最大听牌番 > 安全度」。
+- 出牌：向听（含七对）+ 有效进张 + 精确番值（调 `rule.EvaluateWin`）+ 未听牌时的番潜力；对 top 候选用不可见牌池无放回采样估计点炮危险，可选叠加剧目进程放大（`danger.progress_weight`）、筋牌折减（`danger.suji_penalty`）与可见三张的壁折减（`danger.visible_wall_penalty`）；`danger.sampling=conditioned` 时隐藏手牌按对手已弃同牌、已弃花色与副露花色加权采样；尾盘默认用有界 rollout：枚举候选弃牌，按采样隐藏手牌与牌墙把剩余牌墙打完（含初始弃牌胡、一炮多响、最后一张海底；`endgame.simulate_claims` 打开后还会模拟碰/直杠、杠后墙尾补牌与杠分），用 `rule.Settle` 精确结算查大叫/花猪，取期望最高者；超时或平局回退「避免花猪 > 保持听牌 > 最大听牌番 > 安全度」。
 - 鸣牌：有胡必胡；碰/直杠/补杠比较鸣后手牌与过牌的价值差，补杠乘上被抢杠概率与赔付；`ClaimMargin` 控制最小收益。杠后补牌从不可见池采样，续行出牌按完整进攻模型估值（`Kong.FullContinuation`）。
 - 自己回合：先自摸胡，再比较暗杠/补杠与最佳出牌；仍有定缺牌时只打缺门。
 - 决策失败/超时由 Actor 兜底：有胡先胡，否则机械出牌或过牌。
 
 强度评测与调参（纯 CPU，无深度学习/GPU）：
 
-- `src/service/bot/arena` 提供无头四人对局：同一 seed 同一牌墙、候选座位轮转；指标含每手均分、和牌、点炮、花猪、听牌、杠与决策 p50/p95。对手池：`production`（冻结生产快照）、`efficiency`（冻结只比牌效率）、`mechanical`（机械规则）、`configured`（指定配置）与四座联赛。
+- `src/service/bot/arena` 提供无头四人对局：同一 seed 同一牌墙、候选座位轮转；指标含每手均分、和牌、点炮、花猪、听牌、杠与决策 p50/p95/p99。对手池：`production`（冻结生产快照）、`balanced_v2`（`balanced-v3` 之前的冻结快照）、`efficiency`（冻结只比牌效率）、`aggressive`（低防守重番数）、`defensive`（高防守低鸣牌）、`mechanical`（机械规则）、`configured`（指定配置）与四座异构联赛（`production,aggressive,defensive,efficiency`）。
 - 评测方法（P0 加固）：
-  - 冻结对照：`arena.FrozenProductionConfig()` / `FrozenEfficiencyConfig()` 是显式完整字面量，配置指纹由 golden 测试锁定，不随 `DefaultConfig()` 漂移；采纳新默认时同一次改动更新 `DefaultConfig`、冻结快照与指纹。
+  - 冻结对照：`arena.FrozenProductionConfig()` / `FrozenBalancedV2Config()` / `FrozenEfficiencyConfig()` 是显式完整字面量，配置指纹由 golden 测试锁定，不随 `DefaultConfig()` 漂移；采纳新默认时同一次改动更新 `DefaultConfig`、冻结快照与指纹。
   - 同牌同流：h2h 中候选与基线同 seed、同 `HandId`、同对手池键，逐局重建 decider；`-deterministic` 用固定预算替代墙钟 deadline，结果可复现。
-  - 统计与采纳：每次 h2h ≥2000 seeds（8000 座位样本），候选与基线逐 seed 配对，按 seed 聚类 bootstrap 95% CI。采纳规则固定为 `pairedMean > minEffect && clusterLow > 0 && seeds >= 2000 && faulted == 0 && p95 <= maxP95`；未过线项默认关闭并保留负面报告。
+  - 统计与采纳：每次 h2h/eval ≥2000 seeds（8000 座位样本），候选与基线逐 seed 配对，按 seed 聚类 bootstrap 95% CI。采纳规则固定为 `pairedMean > minEffect && clusterLow > 0 && seeds >= 2000 && faulted == 0 && p95 <= maxP95`（可选 `p99 <= maxP99`）；未过线项默认关闭并保留负面报告。
+  - 决策预算：`Budget.DecisionLimitMS = 5000` 是算法硬上限（Actor 侧 5.5s 安全超时），采纳门按 `-max-p95-ms 500` 控制算法决策 p95；`BotDelay` 的 0.5~2s 是每个机器人操作前的拟人节奏等待，与决策计算并行、不计入算法门限，也不会截断决策；生产实测 p50 1.7ms / p95 20.9ms / p99 34.4ms（300 seeds，wall-clock，零兜底）。
 - 配置门与 held-out 结论（各 2000 个全新 seed、零故障；均分差为每手每座，括号内为聚类 95% CI）：
 
   | 门 | 配置 | 当前默认 | held-out 结论 |
@@ -73,11 +74,20 @@
   | P4 杠完整续行 | `kong.full_continuation` | true | 采纳 +0.256（+0.195~+0.321） |
   | P5 一摸 lookahead | `lookahead.enabled` | false | 拒绝 +0.059（-0.074~+0.213），p95 40.7ms |
   | P6 竞速感知 | `race.enabled` | false | 拒绝（负）-0.116（-0.206~-0.034） |
+  | P7 候选宽度 | `budget.top_candidates=10` | 8 | 拒绝 +0.029（-0.036~+0.089） |
+  | P7 威胁权重 | `threat_discard_weight=0.015`、`threat_wall_weight=0.10` | 0 / 0 | 拒绝 -0.002（-0.051~+0.049） |
+  | P7 尾盘加宽 | `endgame.rollouts=16`、候选 3 | 4 / 2 | 拒绝 +0.014（-0.045~+0.069） |
+  | P7 组合 | 上述三项叠加 | — | 拒绝 +0.047（-0.048~+0.137） |
+  | P8 定缺采样 | `enable_dingque_mc`、`dingque_samples=48` | false / 24 | 拒绝 -0.042（-0.213~+0.129），p95 357ms |
+  | P8 尾盘碰杠 | `endgame.simulate_claims`、16 rollouts/3 候选 | false / 4/2 | 拒绝 -0.002（-0.060~+0.061） |
+  | P8 危险读牌 | `danger.suji_penalty=0.4`、`visible_wall_penalty=0.3`、`progress_weight=1.0` | 0 / 0 / 0 | 拒绝 +0.042（-0.072~+0.204） |
+  | P8 条件危险模型 | `danger.sampling=conditioned`，同牌 0.5 / 同花色 0.3 / 副露花色 +0.5，叠加三项读牌 | uniform / 0 | 拒绝 -0.042（-0.219~+0.131），4M 独立 held-out |
 
-  其余门（`danger.sampling=conditioned`、`kong.conditioned_replacement/post_kong_danger/exact_rob`、`claim.rebuild_post_claim`、`lookahead`、`race`、`pimc`）默认关闭；开发网格中的负面组合（如 p2 条件采样、p4 单门除 full_continuation 外均 ≤0 或无效应）不进入生产。
+  其余门（`danger.sampling=conditioned`、`kong.conditioned_replacement/post_kong_danger/exact_rob`、`claim.rebuild_post_claim`、`lookahead`、`race`、`pimc`）默认关闭；开发网格中的负面组合（如 p2 条件采样、p4 单门除 full_continuation 外均 ≤0 或无效应）不进入生产。P7 三项在 300-seed 网格上曾显示 +0.09~+0.23 的小幅正信号，2000-seed held-out 全部回落到 0 附近，按选择偏差处理，不进入生产。P8 四项（尾盘碰杠模拟、危险筋/壁/巡目读牌、conditioned 危险采样、定缺 48 采样）已实现并保留运行时开关，2000-seed held-out 均未过门（conditioned+读牌组合在 4M 的独立 held-out 上复测），默认保持关闭。
 - 最终 held-out 强度（2000 个全新 seed、10000 局、零故障，组合候选 vs 冻结 `balanced-v2`）：每手每座均分 **+0.365**（+0.154~+0.544），综合分 +0.348（+0.126~+0.534），决策 p95 16.3ms（基线 16.0ms）。稳健性池：对冻结 efficiency **+0.629**（+0.395~+0.862），对 mechanical **+7.086**（+6.702~+7.501），对 `efficiency,production,mechanical,efficiency` 联赛 **+2.716**（+2.469~+2.965）。
-- 当前生产参数为 `DefaultConfig()`（`balanced-v3`）：在 `balanced-v2` 上按上述规则采纳 P1 番潜力、P3 尾盘 rollout（4/2）与 P4 杠完整续行；三只机器人仍共用这一份配置。
-- `cmd/bot-tune` 支持单参数扫描、多参数搜索、消融、h2h 与稳健性验证：
+- 当前生产参数为 `DefaultConfig()`（`balanced-v3`）：在 `balanced-v2` 上按上述规则采纳 P1 番潜力、P3 尾盘 rollout（4/2）与 P4 杠完整续行；三只机器人仍共用这一份配置。P7、P8 未采纳任何策略参数，生产配置只把决策硬上限从 1200ms 放宽到 5000ms，采纳门槛按 p95 ≤ 500ms。
+- 异构联赛基准（2000 个 held-out seed、零故障）：默认四座联赛从旧弱池 `efficiency,production,mechanical,efficiency` 换成 `production,aggressive,defensive,efficiency` 后，生产对联赛每手每座均分为 **+0.244**（+0.015~+0.439）；同一池上危险读牌 +0.205（-0.019~+0.422）、尾盘碰杠 +0.251（+0.027~+0.447），相对生产基线的点估计差分别为 -0.039、+0.007，均无改进迹象。旧池 +2.716 主要来自 mechanical 弱对手，新池把自博弈基准显著收紧。
+- `cmd/bot-tune` 支持单参数扫描、多参数搜索、消融、h2h、单配置 eval 与稳健性验证：
 
   ```bash
   go run ./cmd/bot-tune -mode sweep  -train-seeds 200 -val-seeds 300 -workers 10 -out sweep.json
@@ -85,7 +95,9 @@
   go run ./cmd/bot-tune -mode ablate -val-seeds 300 -workers 10 -out ablate.json
   go run ./cmd/bot-tune -mode validate -test-seeds 400 -workers 10 -out final.json
   go run ./cmd/bot-tune -mode h2h -seeds 2000 -workers 10 -deterministic \
-    -config-base production -config delta.json -opponents production -out h2h.json
+    -config-base production -config delta.json -opponents production -max-p95-ms 500 -out h2h.json
+  go run ./cmd/bot-tune -mode eval -seeds 2000 -seed-offset 2000000 -workers 10 \
+    -config-base production -config delta.json -opponents production -adopt -max-p95-ms 500 -out gate.json
   ```
 
   train/validation/test seed 严格分离，最终强度只看 held-out test。

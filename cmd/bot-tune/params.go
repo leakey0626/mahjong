@@ -33,7 +33,7 @@ func tuningParameters() []floatParam {
 	return []floatParam{
 		{
 			name:   "defense_weight",
-			values: []float64{0, 0.15, 0.35, 0.7, 1.0, 1.4},
+			values: []float64{0, 0.15, 0.35, 0.7, 1.0, 1.4, 1.8, 2.2},
 			read:   func(config bot.Config) float64 { return config.DefenseWeight },
 			write:  func(config *bot.Config, value float64) { config.DefenseWeight = value },
 		},
@@ -153,6 +153,48 @@ func tuningParameters() []floatParam {
 			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
 		},
 		{
+			name:       "danger_discard_same_kind_penalty",
+			values:     []float64{0, 0.25, 0.5, 0.75},
+			read:       func(config bot.Config) float64 { return config.Danger.DiscardSameKindPenalty },
+			write:      func(config *bot.Config, value float64) { config.Danger.DiscardSameKindPenalty = value },
+			applicable: func(config bot.Config) bool { return config.Danger.Sampling == "conditioned" },
+		},
+		{
+			name:       "danger_discard_suit_penalty",
+			values:     []float64{0, 0.15, 0.3, 0.5},
+			read:       func(config bot.Config) float64 { return config.Danger.DiscardSuitPenalty },
+			write:      func(config *bot.Config, value float64) { config.Danger.DiscardSuitPenalty = value },
+			applicable: func(config bot.Config) bool { return config.Danger.Sampling == "conditioned" },
+		},
+		{
+			name:       "danger_meld_suit_boost",
+			values:     []float64{0, 0.25, 0.5, 0.75},
+			read:       func(config bot.Config) float64 { return config.Danger.MeldSuitBoost },
+			write:      func(config *bot.Config, value float64) { config.Danger.MeldSuitBoost = value },
+			applicable: func(config bot.Config) bool { return config.Danger.Sampling == "conditioned" },
+		},
+		{
+			name:       "danger_suji_penalty",
+			values:     []float64{0, 0.2, 0.4, 0.6},
+			read:       func(config bot.Config) float64 { return config.Danger.SujiPenalty },
+			write:      func(config *bot.Config, value float64) { config.Danger.SujiPenalty = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "danger_visible_wall_penalty",
+			values:     []float64{0, 0.2, 0.4},
+			read:       func(config bot.Config) float64 { return config.Danger.VisibleWallPenalty },
+			write:      func(config *bot.Config, value float64) { config.Danger.VisibleWallPenalty = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "danger_progress_weight",
+			values:     []float64{0, 0.5, 1, 2},
+			read:       func(config bot.Config) float64 { return config.Danger.ProgressWeight },
+			write:      func(config *bot.Config, value float64) { config.Danger.ProgressWeight = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
 			name:       "lookahead_tie_window",
 			values:     []float64{0.3, 0.5, 1.0},
 			read:       func(config bot.Config) float64 { return config.Lookahead.TieWindow },
@@ -175,17 +217,38 @@ func tuningParameters() []floatParam {
 		},
 		{
 			name:       "endgame_rollouts",
-			values:     []float64{4, 8, 16},
+			values:     []float64{4, 8, 16, 32},
 			read:       func(config bot.Config) float64 { return float64(config.Endgame.Rollouts) },
 			write:      func(config *bot.Config, value float64) { config.Endgame.Rollouts = int(value) },
 			applicable: func(config bot.Config) bool { return config.Endgame.Mode == "rollout" },
 		},
 		{
 			name:       "endgame_candidates",
-			values:     []float64{1, 2, 3},
+			values:     []float64{1, 2, 3, 4},
 			read:       func(config bot.Config) float64 { return float64(config.Endgame.Candidates) },
 			write:      func(config *bot.Config, value float64) { config.Endgame.Candidates = int(value) },
 			applicable: func(config bot.Config) bool { return config.Endgame.Mode == "rollout" },
+		},
+		{
+			name:       "pimc_rollouts",
+			values:     []float64{4, 8, 16, 32},
+			read:       func(config bot.Config) float64 { return float64(config.PIMC.Rollouts) },
+			write:      func(config *bot.Config, value float64) { config.PIMC.Rollouts = int(value) },
+			applicable: func(config bot.Config) bool { return config.PIMC.Enabled },
+		},
+		{
+			name:       "pimc_depth",
+			values:     []float64{8, 16, 24, 32},
+			read:       func(config bot.Config) float64 { return float64(config.PIMC.Depth) },
+			write:      func(config *bot.Config, value float64) { config.PIMC.Depth = int(value) },
+			applicable: func(config bot.Config) bool { return config.PIMC.Enabled },
+		},
+		{
+			name:       "pimc_top_candidates",
+			values:     []float64{2, 3},
+			read:       func(config bot.Config) float64 { return float64(config.PIMC.TopCandidates) },
+			write:      func(config *bot.Config, value float64) { config.PIMC.TopCandidates = int(value) },
+			applicable: func(config bot.Config) bool { return config.PIMC.Enabled },
 		},
 		{
 			name:   "kong_top_candidates",
@@ -198,7 +261,7 @@ func tuningParameters() []floatParam {
 		},
 		{
 			name:   "safety_samples",
-			values: []float64{2, 4, 8, 16},
+			values: []float64{4, 8, 16, 32, 48, 64},
 			read:   func(config bot.Config) float64 { return float64(config.Budget.SafetySamples) },
 			write:  func(config *bot.Config, value float64) { config.Budget.SafetySamples = int(value) },
 		},
@@ -210,14 +273,14 @@ func tuningParameters() []floatParam {
 		},
 		{
 			name:       "dingque_samples",
-			values:     []float64{8, 16, 24},
+			values:     []float64{8, 16, 24, 48, 96},
 			read:       func(config bot.Config) float64 { return float64(config.Budget.DingqueSamples) },
 			write:      func(config *bot.Config, value float64) { config.Budget.DingqueSamples = int(value) },
 			applicable: func(config bot.Config) bool { return config.EnableDingqueMC },
 		},
 		{
 			name:   "kong_samples",
-			values: []float64{4, 8, 16, 24},
+			values: []float64{4, 8, 16, 24, 32, 48},
 			read:   func(config bot.Config) float64 { return float64(config.Budget.KongSamples) },
 			write:  func(config *bot.Config, value float64) { config.Budget.KongSamples = int(value) },
 		},
@@ -301,6 +364,51 @@ func tuningToggles() []toggleParam {
 				}
 				config.Endgame.Mode = "dict"
 			},
+		},
+		{
+			name:  "endgame_simulate_claims",
+			read:  func(config bot.Config) bool { return config.Endgame.SimulateClaims },
+			write: func(config *bot.Config, value bool) { config.Endgame.SimulateClaims = value },
+		},
+		{
+			name:  "pimc_enabled",
+			read:  func(config bot.Config) bool { return config.PIMC.Enabled },
+			write: func(config *bot.Config, value bool) { config.PIMC.Enabled = value },
+		},
+		{
+			name:  "danger_threat_features",
+			read:  func(config bot.Config) bool { return config.Danger.ThreatFeatures },
+			write: func(config *bot.Config, value bool) { config.Danger.ThreatFeatures = value },
+		},
+		{
+			name:  "kong_full_continuation",
+			read:  func(config bot.Config) bool { return config.Kong.FullContinuation },
+			write: func(config *bot.Config, value bool) { config.Kong.FullContinuation = value },
+		},
+		{
+			name:  "kong_conditioned_replacement",
+			read:  func(config bot.Config) bool { return config.Kong.ConditionedReplacement },
+			write: func(config *bot.Config, value bool) { config.Kong.ConditionedReplacement = value },
+		},
+		{
+			name:  "kong_post_kong_danger",
+			read:  func(config bot.Config) bool { return config.Kong.PostKongDanger },
+			write: func(config *bot.Config, value bool) { config.Kong.PostKongDanger = value },
+		},
+		{
+			name:  "kong_exact_rob",
+			read:  func(config bot.Config) bool { return config.Kong.ExactRob },
+			write: func(config *bot.Config, value bool) { config.Kong.ExactRob = value },
+		},
+		{
+			name:  "claim_rebuild_post_claim",
+			read:  func(config bot.Config) bool { return config.Claim.RebuildPostClaim },
+			write: func(config *bot.Config, value bool) { config.Claim.RebuildPostClaim = value },
+		},
+		{
+			name:  "race_enabled",
+			read:  func(config bot.Config) bool { return config.Race.Enabled },
+			write: func(config *bot.Config, value bool) { config.Race.Enabled = value },
 		},
 	}
 }
@@ -434,13 +542,42 @@ func runAblate(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]
 		{"ablate/preemption_off", func(config *bot.Config) { config.EnablePreemption = false }},
 		{"ablate/endgame_ev_off", func(config *bot.Config) { config.EnableEndgameEV = false }},
 		{"ablate/dingque_mc_off", func(config *bot.Config) { config.EnableDingqueMC = false }},
+		{"ablate/dingque_mc_on", func(config *bot.Config) { config.EnableDingqueMC = true }},
 		{"ablate/pimc_off", func(config *bot.Config) { config.PIMC.Enabled = false }},
 		{"ablate/pimc_on", func(config *bot.Config) { config.PIMC.Enabled = true }},
+		{"ablate/pimc_wide", func(config *bot.Config) {
+			config.PIMC.Enabled = true
+			config.PIMC.Rollouts = 16
+			config.PIMC.Depth = 24
+		}},
 		{"ablate/fan_potential_on", func(config *bot.Config) { config.FanPotentialWeight = 1 }},
 		{"ablate/wait_payout_on", func(config *bot.Config) { config.WaitPayoutWeight = 1 }},
 		{"ablate/wait_fan_copies", func(config *bot.Config) { config.WaitFanMode = "copies" }},
 		{"ablate/danger_exact", func(config *bot.Config) { config.Danger.Model = "exact" }},
-		{"ablate/danger_conditioned", func(config *bot.Config) { config.Danger.Sampling = "conditioned" }},
+		{"ablate/danger_conditioned", func(config *bot.Config) {
+			config.Danger.Sampling = "conditioned"
+			config.Danger.DiscardSameKindPenalty = 0.5
+			config.Danger.DiscardSuitPenalty = 0.3
+			config.Danger.MeldSuitBoost = 0.5
+		}},
+		{"ablate/danger_conditioned_reading", func(config *bot.Config) {
+			config.Danger.Sampling = "conditioned"
+			config.Danger.DiscardSameKindPenalty = 0.5
+			config.Danger.DiscardSuitPenalty = 0.3
+			config.Danger.MeldSuitBoost = 0.5
+			config.Danger.SujiPenalty = 0.4
+			config.Danger.VisibleWallPenalty = 0.3
+			config.Danger.ProgressWeight = 1
+		}},
+		{"ablate/danger_threat_features", func(config *bot.Config) { config.Danger.ThreatFeatures = true }},
+		{"ablate/danger_suji", func(config *bot.Config) { config.Danger.SujiPenalty = 0.4 }},
+		{"ablate/danger_visible_wall", func(config *bot.Config) { config.Danger.VisibleWallPenalty = 0.3 }},
+		{"ablate/danger_progress", func(config *bot.Config) { config.Danger.ProgressWeight = 1 }},
+		{"ablate/danger_reading", func(config *bot.Config) {
+			config.Danger.SujiPenalty = 0.4
+			config.Danger.VisibleWallPenalty = 0.3
+			config.Danger.ProgressWeight = 1
+		}},
 		{"ablate/danger_exact_conditioned", func(config *bot.Config) {
 			config.Danger.Model = "exact"
 			config.Danger.Sampling = "conditioned"
@@ -461,6 +598,12 @@ func runAblate(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]
 			config.Endgame.Mode = "rollout"
 			config.Endgame.Rollouts = 16
 			config.Endgame.Candidates = 3
+		}},
+		{"ablate/endgame_claims", func(config *bot.Config) { config.Endgame.SimulateClaims = true }},
+		{"ablate/endgame_claims_wide", func(config *bot.Config) {
+			config.Endgame.Rollouts = 16
+			config.Endgame.Candidates = 3
+			config.Endgame.SimulateClaims = true
 		}},
 		{"ablate/budget_low", func(config *bot.Config) {
 			config.Budget.SafetySamples = 4

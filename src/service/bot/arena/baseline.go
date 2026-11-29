@@ -81,7 +81,7 @@ func FrozenProductionConfig() bot.Config {
 			KongSamples:     8,
 			TopCandidates:   8,
 			DingqueHorizon:  12,
-			DecisionLimitMS: 1200,
+			DecisionLimitMS: 5000,
 		},
 		PIMC: bot.PIMCConfig{
 			Enabled:       false,
@@ -117,6 +117,43 @@ func FrozenProductionConfig() bot.Config {
 			PayerScale: 1,
 		},
 	}
+}
+
+// FrozenBalancedV2Config 返回 balanced-v3 之前的冻结生产快照，作为回归对照。
+func FrozenBalancedV2Config() bot.Config {
+	config := FrozenProductionConfig()
+	config.Version = "balanced-v2"
+	config.FanPotentialWeight = 0
+	config.Endgame.Mode = "dict"
+	config.Endgame.Rollouts = 8
+	config.Kong.FullContinuation = false
+	return config
+}
+
+// FrozenAggressiveConfig 返回低防守、重番数与鸣牌的异构对手。
+func FrozenAggressiveConfig() bot.Config {
+	config := FrozenProductionConfig()
+	config.Version = "aggressive"
+	config.DefenseWeight = 0.5
+	config.FanWeight = 6
+	config.ClaimMargin = 1
+	config.FanPotentialWeight = 2
+	config.Endgame.Rollouts = 4
+	config.Endgame.Candidates = 2
+	return config
+}
+
+// FrozenDefensiveConfig 返回高防守、低鸣牌的异构对手。
+func FrozenDefensiveConfig() bot.Config {
+	config := FrozenProductionConfig()
+	config.Version = "defensive"
+	config.DefenseWeight = 2.2
+	config.FanWeight = 3
+	config.ClaimMargin = 3
+	config.FanPotentialWeight = 0
+	config.Endgame.Rollouts = 8
+	config.Endgame.Candidates = 2
+	return config
 }
 
 // FrozenEfficiencyConfig 返回只比牌效率、关闭防守与鸣牌的冻结对照参数。

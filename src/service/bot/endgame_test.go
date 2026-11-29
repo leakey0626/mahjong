@@ -392,6 +392,114 @@ func endgameChooseFixture(t *testing.T, mode string) (*decisionSession, Observat
 	return session, observation, options, best
 }
 
+func TestEndgameClaimsDisabledByDefault(t *testing.T) {
+	rules := rule.NewSichuan()
+	opponent := concatTiles(
+		tilesOf(constant.SuitTiao, 7, 8, 9, 9),
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+	)
+	ourHand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 4, 7),
+		tilesOf(constant.SuitTiao, 1, 4, 7, 2, 5, 8),
+		tilesOf(constant.SuitTong, 1, 4, 7, 2),
+	)
+	observation := Observation{HandId: "claims-off", Seat: 0, Phase: constant.HandPhasePlaying}
+	session := endgameTestSession(rules, observation)
+	wall := tilesOf(constant.SuitTong, 2, 3, 5)
+	state := endgameState(session, 0, ourHand, wall, [constant.SeatCount][]entity.Tile{0: ourHand, 1: opponent})
+	if claim := state.afterDiscard(0, tile(constant.SuitTiao, 9)); claim != nil {
+		t.Fatalf("claim with claims disabled = %+v", claim)
+	}
+	if len(state.melds[1]) != 0 {
+		t.Fatalf("meld added with claims disabled: %v", state.melds[1])
+	}
+}
+
+func TestEndgameClaimsPongOnDiscard(t *testing.T) {
+	rules := rule.NewSichuan()
+	opponent := concatTiles(
+		tilesOf(constant.SuitTiao, 1, 2, 9, 9),
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+	)
+	ourHand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 4, 7),
+		tilesOf(constant.SuitTiao, 1, 4, 7, 2, 5, 8),
+		tilesOf(constant.SuitTong, 1, 4, 7, 2),
+	)
+	observation := Observation{HandId: "claims-pong", Seat: 0, Phase: constant.HandPhasePlaying}
+	session := endgameTestSession(rules, observation)
+	wall := tilesOf(constant.SuitTong, 2, 3, 5)
+	state := endgameState(session, 0, ourHand, wall, [constant.SeatCount][]entity.Tile{0: ourHand, 1: opponent})
+	state.claims = true
+	claim := state.afterDiscard(0, tile(constant.SuitTiao, 9))
+	if claim == nil || claim.seat != 1 || claim.kong {
+		t.Fatalf("pong claim = %+v, want seat 1 pong", claim)
+	}
+	if len(state.hands[1]) != 11 {
+		t.Fatalf("claimant hand size = %d, want 11", len(state.hands[1]))
+	}
+	if len(state.melds[1]) != 1 || state.melds[1][0].Kind != constant.MeldKindPong {
+		t.Fatalf("claimant melds = %v, want one pong", state.melds[1])
+	}
+	if state.value != 0 {
+		t.Fatalf("our value changed on opponent pong: %v", state.value)
+	}
+}
+
+func TestEndgameClaimsKongChargesDiscarder(t *testing.T) {
+	rules := rule.NewSichuan()
+	opponent := concatTiles(
+		tilesOf(constant.SuitTiao, 9, 9, 9),
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1),
+	)
+	ourHand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 4, 7),
+		tilesOf(constant.SuitTiao, 1, 4, 7, 2, 5, 8),
+		tilesOf(constant.SuitTong, 1, 4, 7, 2),
+	)
+	observation := Observation{HandId: "claims-kong", Seat: 0, Phase: constant.HandPhasePlaying}
+	session := endgameTestSession(rules, observation)
+	wall := tilesOf(constant.SuitTong, 2, 3, 5)
+	state := endgameState(session, 0, ourHand, wall, [constant.SeatCount][]entity.Tile{0: ourHand, 1: opponent})
+	state.claims = true
+	claim := state.afterDiscard(0, tile(constant.SuitTiao, 9))
+	if claim == nil || claim.seat != 1 || !claim.kong {
+		t.Fatalf("kong claim = %+v, want seat 1 kong", claim)
+	}
+	if len(state.hands[1]) != 10 {
+		t.Fatalf("claimant hand size = %d, want 10", len(state.hands[1]))
+	}
+	if len(state.melds[1]) != 1 || state.melds[1][0].Kind != constant.MeldKindKongExposed {
+		t.Fatalf("claimant melds = %v, want one exposed kong", state.melds[1])
+	}
+	if state.value != -kongExposedPayment {
+		t.Fatalf("our value = %v, want -%d", state.value, kongExposedPayment)
+	}
+}
+
+func TestEndgameClaimsRolloutTerminates(t *testing.T) {
+	rules := rule.NewSichuan()
+	rng := rand.New(rand.NewSource(20261130))
+	for trial := 0; trial < 100; trial++ {
+		ourSeat := trial % constant.SeatCount
+		observation := Observation{HandId: "claims-fuzz", Seat: ourSeat, Phase: constant.HandPhasePlaying}
+		session := endgameTestSession(rules, observation)
+		state := randomEndgameState(rng, session, ourSeat)
+		state.claims = true
+		state.wall = nil
+		for draw := 0; draw < 6; draw++ {
+			state.wall = append(state.wall, kindTile(rng.Intn(tileKindCount)))
+		}
+		value := state.runEndgame()
+		if value != value {
+			t.Fatalf("trial %d produced NaN", trial)
+		}
+		if len(state.wall) > 0 && !state.won[state.ourSeat] && state.wonCount() < constant.SeatCount-1 {
+			t.Fatalf("trial %d left wall %d without ending", trial, len(state.wall))
+		}
+	}
+}
+
 func TestEndgameChooseAvoidsInitialDealIn(t *testing.T) {
 	session, observation, options, best := endgameChooseFixture(t, "rollout")
 	if !best.tile.Equal(tile(constant.SuitTiao, 9)) {

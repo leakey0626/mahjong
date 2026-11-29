@@ -118,6 +118,15 @@ func frozenProductionPool() opponentPool {
 	}
 }
 
+func frozenBalancedV2Pool() opponentPool {
+	config := arena.FrozenBalancedV2Config()
+	spec := engineSpec("balanced_v2", config)
+	return opponentPool{
+		name:  "balanced_v2",
+		specs: [constant.SeatCount]seatSpec{spec, spec, spec, spec},
+	}
+}
+
 func configuredPool(config bot.Config) opponentPool {
 	name := "configured:" + config.Fingerprint()[:12]
 	spec := engineSpec(name, config)
@@ -146,6 +155,7 @@ type runner struct {
 	bootstrapMethod     string
 	minEffect           float64
 	maxP95MS            float64
+	maxP99MS            float64
 	selection           string
 	adoptionEnabled     bool
 	progressEvery       int
@@ -394,7 +404,7 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 		SeedDiffs:            seedDiffs,
 	}
 	if r.adoptionEnabled {
-		applyAdoption(evaluation, r.minEffect, r.maxP95MS)
+		applyAdoption(evaluation, r.minEffect, r.maxP95MS, r.maxP99MS)
 	} else {
 		evaluation.AdoptionReason = "adoption gate not applicable"
 	}
@@ -405,7 +415,7 @@ func (r *runner) bootstrapSeed() int64 {
 	return 20240501
 }
 
-func applyAdoption(evaluation *Evaluation, minEffect, maxP95MS float64) {
+func applyAdoption(evaluation *Evaluation, minEffect, maxP95MS, maxP99MS float64) {
 	var reasons []string
 	if evaluation.PairedMean <= minEffect {
 		reasons = append(reasons, fmt.Sprintf("paired mean %.4f <= min effect %.4f", evaluation.PairedMean, minEffect))
@@ -421,6 +431,9 @@ func applyAdoption(evaluation *Evaluation, minEffect, maxP95MS float64) {
 	}
 	if maxP95MS > 0 && evaluation.Candidate.DecisionP95MS > maxP95MS {
 		reasons = append(reasons, fmt.Sprintf("p95 %.2fms > %.2fms", evaluation.Candidate.DecisionP95MS, maxP95MS))
+	}
+	if maxP99MS > 0 && evaluation.Candidate.DecisionP99MS > maxP99MS {
+		reasons = append(reasons, fmt.Sprintf("p99 %.2fms > %.2fms", evaluation.Candidate.DecisionP99MS, maxP99MS))
 	}
 	if len(reasons) > 0 {
 		evaluation.Adopt = false
