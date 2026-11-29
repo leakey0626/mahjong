@@ -3,6 +3,7 @@ package arena
 import (
 	"context"
 	"fmt"
+	"math/rand"
 	"sort"
 	"time"
 
@@ -21,7 +22,16 @@ const (
 	defaultMaxSteps        = 4096
 	defaultDecisionTimeout = 5 * time.Second
 	deterministicTimeout   = time.Hour
-	scoreKindCount         = 8
+	scoreKindCount         = int(constant.ScoreKindCheckHuazhu) + 1
+	highFanThreshold       = 5
+)
+
+// OpeningMode controls the deal and opening phases.
+type OpeningMode string
+
+const (
+	OpeningPhysical OpeningMode = "physical"
+	OpeningLegacy   OpeningMode = "legacy"
 )
 
 // GameConfig 描述一局无头牌的运行参数；零值字段使用默认值。
@@ -33,6 +43,7 @@ type GameConfig struct {
 	MaxSteps        int
 	DecisionTimeout time.Duration
 	Deterministic   bool
+	Opening         OpeningMode
 }
 
 // DecisionStats 汇总一个座位的决策调用次数、错误与耗时。
@@ -43,49 +54,96 @@ type DecisionStats struct {
 	MeanMS float64 `json:"mean_ms"`
 	P50MS  float64 `json:"p50_ms"`
 	P95MS  float64 `json:"p95_ms"`
+	P99MS  float64 `json:"p99_ms"`
+
+	ExchangeMS float64 `json:"exchange_ms,omitempty"`
+	DingqueMS  float64 `json:"dingque_ms,omitempty"`
 
 	durations []time.Duration
 }
 
+// HuChoiceCount counts responses to legal Hu options, including successful fallbacks.
+type HuChoiceCount struct {
+	Taken    int `json:"taken"`
+	Declined int `json:"declined"`
+}
+
+func (c *HuChoiceCount) record(options []entity.ClaimOption, kind constant.ClaimKind) {
+	for _, option := range options {
+		if option.Kind != constant.ClaimKindHu {
+			continue
+		}
+		if kind == constant.ClaimKindHu {
+			c.Taken++
+		} else {
+			c.Declined++
+		}
+		return
+	}
+}
+
+// HuChoices separates self-draw, discard and rob-kong decisions.
+type HuChoices struct {
+	SelfDraw HuChoiceCount `json:"self_draw"`
+	Discard  HuChoiceCount `json:"discard"`
+	RobKong  HuChoiceCount `json:"rob_kong"`
+}
+
 // SeatResult 是一局中一个座位的产出指标。
 type SeatResult struct {
-	Seat           int                   `json:"seat"`
-	Score          int64                 `json:"score"`
-	Won            bool                  `json:"won"`
-	HuaZhu         bool                  `json:"hua_zhu"`
-	Ting           bool                  `json:"ting"`
-	TingFanTotal   int64                 `json:"ting_fan_total"`
-	Wins           int                   `json:"wins"`
-	WinFanTotal    int64                 `json:"win_fan_total"`
-	SelfDrawWins   int                   `json:"self_draw_wins"`
-	DiscardWins    int                   `json:"discard_wins"`
-	RobKongWins    int                   `json:"rob_kong_wins"`
-	DealtIn        int                   `json:"dealt_in"`
-	RobbedKong     int                   `json:"robbed_kong"`
-	Fallbacks      int                   `json:"fallbacks"`
-	Pongs          int                   `json:"pongs"`
-	ExposedKongs   int                   `json:"exposed_kongs"`
-	ConcealedKongs int                   `json:"concealed_kongs"`
-	AddedKongs     int                   `json:"added_kongs"`
-	Tiles          int                   `json:"tiles"`
-	Melds          int                   `json:"melds"`
-	ScoreByKind    [scoreKindCount]int64 `json:"score_by_kind"`
-	Decisions      DecisionStats         `json:"decisions"`
+	Seat                      int                       `json:"seat"`
+	Score                     int64                     `json:"score"`
+	Won                       bool                      `json:"won"`
+	HuaZhu                    bool                      `json:"hua_zhu"`
+	Ting                      bool                      `json:"ting"`
+	TingFanTotal              int64                     `json:"ting_fan_total"`
+	Wins                      int                       `json:"wins"`
+	WinFanTotal               int64                     `json:"win_fan_total"`
+	HighFanLoss               int64                     `json:"high_fan_loss"`
+	HuChoices                 HuChoices                 `json:"hu_choices"`
+	SelfDrawWins              int                       `json:"self_draw_wins"`
+	DiscardWins               int                       `json:"discard_wins"`
+	RobKongWins               int                       `json:"rob_kong_wins"`
+	DealtIn                   int                       `json:"dealt_in"`
+	DealInLoss                int64                     `json:"deal_in_loss"`
+	HighFanDealIns            int                       `json:"high_fan_deal_ins"`
+	HighFanDealInLoss         int64                     `json:"high_fan_deal_in_loss"`
+	HighFanDealInLossByWinner [constant.SeatCount]int64 `json:"high_fan_deal_in_loss_by_winner"`
+	MultiDealIns              int                       `json:"multi_deal_ins"`
+	RobbedKong                int                       `json:"robbed_kong"`
+	RobbedKongLoss            int64                     `json:"robbed_kong_loss"`
+	SelfDrawScore             int64                     `json:"self_draw_score"`
+	Fallbacks                 int                       `json:"fallbacks"`
+	Pongs                     int                       `json:"pongs"`
+	ExposedKongs              int                       `json:"exposed_kongs"`
+	ConcealedKongs            int                       `json:"concealed_kongs"`
+	AddedKongs                int                       `json:"added_kongs"`
+	Tiles                     int                       `json:"tiles"`
+	Melds                     int                       `json:"melds"`
+	ScoreByKind               [scoreKindCount]int64     `json:"score_by_kind"`
+	Decisions                 DecisionStats             `json:"decisions"`
 }
 
 // GameResult 是一局无头牌的完整结果。
 type GameResult struct {
-	Seed   int64                          `json:"seed"`
-	HandId string                         `json:"hand_id"`
-	Steps  int                            `json:"steps"`
-	Reason constant.HandEndReason         `json:"reason"`
-	Seats  [constant.SeatCount]SeatResult `json:"seats"`
-	Faults []string                       `json:"faults,omitempty"`
+	Seed              int64                          `json:"seed"`
+	HandId            string                         `json:"hand_id"`
+	Opening           OpeningMode                    `json:"opening"`
+	DealerSeat        int                            `json:"dealer_seat"`
+	OpeningDice       [2]int                         `json:"opening_dice"`
+	ExchangeDirection constant.ExchangeDirection     `json:"exchange_direction"`
+	Steps             int                            `json:"steps"`
+	Reason            constant.HandEndReason         `json:"reason"`
+	Seats             [constant.SeatCount]SeatResult `json:"seats"`
+	Faults            []string                       `json:"faults,omitempty"`
 }
 
 // RunGame 使用确定性牌墙与四个决策器跑完一局；决策器为 nil 时使用 Mechanical。
 func RunGame(config GameConfig, rules rule.Engine, deciders [constant.SeatCount]bot.Decider) (*GameResult, error) {
 	config = normalizeConfig(config)
+	if config.Opening != OpeningPhysical && config.Opening != OpeningLegacy {
+		return nil, fmt.Errorf("unknown opening mode %q", config.Opening)
+	}
 	if rules == nil {
 		rules = rule.NewSichuan()
 	}
@@ -118,6 +176,9 @@ func RunGame(config GameConfig, rules rule.Engine, deciders [constant.SeatCount]
 }
 
 func normalizeConfig(config GameConfig) GameConfig {
+	if config.Opening == "" {
+		config.Opening = OpeningPhysical
+	}
 	if config.TableId == "" {
 		config.TableId = defaultTableId
 	}
@@ -167,22 +228,28 @@ type emitter struct{}
 func (emitter) Emit(constant.EventKind, value.EventPayload) {}
 
 type game struct {
-	config   GameConfig
-	rules    rule.Engine
-	table    *entity.Table
-	start    *svchand.StartService
-	actions  *svchand.ActionService
-	settle   *svchand.SettleService
-	deciders [constant.SeatCount]bot.Decider
-	stats    [constant.SeatCount]DecisionStats
-	fallback [constant.SeatCount]int
-	faults   []string
-	now      int64
-	steps    int
+	config    GameConfig
+	rules     rule.Engine
+	table     *entity.Table
+	start     *svchand.StartService
+	actions   *svchand.ActionService
+	settle    *svchand.SettleService
+	deciders  [constant.SeatCount]bot.Decider
+	stats     [constant.SeatCount]DecisionStats
+	huChoices [constant.SeatCount]HuChoices
+	fallback  [constant.SeatCount]int
+	faults    []string
+	now       int64
+	steps     int
 }
 
 func (g *game) run() error {
-	if err := g.start.Start(g.table, g.config.HandId, g.now, emitter{}); err != nil {
+	if g.config.Opening == OpeningPhysical {
+		g.table.PreHand = rollOpeningDice(g.config.Seed, g.config.HandId)
+		if err := g.start.StartExchange(g.table, g.config.HandId, g.now, emitter{}); err != nil {
+			return fmt.Errorf("start physical hand: %w", err)
+		}
+	} else if err := g.start.Start(g.table, g.config.HandId, g.now, emitter{}); err != nil {
 		return fmt.Errorf("start hand: %w", err)
 	}
 	for {
@@ -203,6 +270,8 @@ func (g *game) run() error {
 		g.now++
 		var err error
 		switch current.Phase {
+		case constant.HandPhaseExchange:
+			err = g.exchange()
 		case constant.HandPhaseDingque:
 			err = g.dingque()
 		case constant.HandPhasePlaying:
@@ -216,6 +285,73 @@ func (g *game) run() error {
 			return err
 		}
 	}
+}
+
+// rollOpeningDice reproduces the first-hand dealer and exchange rolls using a
+// stream separate from the wall shuffle. Neither depends on the deciders.
+func rollOpeningDice(seed int64, handID string) *entity.PreHand {
+	const openingSalt = 0x5b862f42
+	rng := rand.New(rand.NewSource(seed ^ openingSalt))
+	rollDice := func() [2]int {
+		return [2]int{rng.Intn(6) + 1, rng.Intn(6) + 1}
+	}
+
+	preparation := &entity.PreHand{
+		HandId:      handID,
+		Stage:       constant.PreHandDiceComplete,
+		RollingSeat: -1,
+	}
+	contenders := []int{0, 1, 2, 3}
+	for round := 1; ; round++ {
+		first := len(preparation.Rolls)
+		for _, seat := range contenders {
+			preparation.Rolls = append(preparation.Rolls, entity.DiceRoll{
+				SeatIndex: seat,
+				Stage:     constant.PreHandElectDealer,
+				Round:     round,
+				Dice:      rollDice(),
+			})
+		}
+		contenders = entity.HighestDiceSeats(preparation.Rolls[first:])
+		if len(contenders) == 1 {
+			break
+		}
+	}
+	preparation.DealerSeat = contenders[0]
+	for {
+		dice := rollDice()
+		preparation.Rolls = append(preparation.Rolls, entity.DiceRoll{
+			SeatIndex: preparation.DealerSeat,
+			Stage:     constant.PreHandRollExchange,
+			Dice:      dice,
+		})
+		if direction, ok := entity.ExchangeDirectionFromTotal(dice[0] + dice[1]); ok {
+			preparation.ExchangeDirection = direction
+			return preparation
+		}
+	}
+}
+
+func (g *game) exchange() error {
+	current := g.table.Hand
+	for seat := 0; seat < constant.SeatCount && current.Phase == constant.HandPhaseExchange; seat++ {
+		player := current.PlayerAt(seat)
+		if player == nil || len(player.ExchangeTiles) != 0 {
+			continue
+		}
+		observation := bot.Observe(g.table, current, seat)
+		decision, err := g.decide(seat, observation)
+		if err == nil && decision.Kind == bot.TaskKindExchange {
+			if applyErr := g.start.Exchange(g.table, seat, decision.ExchangeTiles[:], false, g.now, emitter{}); applyErr == nil {
+				continue
+			}
+		}
+		g.fallback[seat]++
+		if err := g.start.AutoExchange(g.table, seat, false, g.now, emitter{}); err != nil {
+			return fmt.Errorf("auto exchange seat %d: %w", seat, err)
+		}
+	}
+	return nil
 }
 
 func (g *game) dingque() error {
@@ -251,11 +387,16 @@ func (g *game) playing() error {
 	}
 	observation := bot.Observe(g.table, current, seat)
 	decision, err := g.decide(seat, observation)
-	if err == nil && g.tryTurn(seat, decision) {
-		return nil
+	kind := decision.ClaimKind
+	if err != nil || !g.tryTurn(seat, decision) {
+		g.fallback[seat]++
+		kind, err = g.fallbackTurn(seat)
+		if err != nil {
+			return err
+		}
 	}
-	g.fallback[seat]++
-	return g.fallbackTurn(seat)
+	g.huChoices[seat].SelfDraw.record(observation.TurnOptions, kind)
+	return nil
 }
 
 func (g *game) tryTurn(seat int, decision bot.Decision) bool {
@@ -280,24 +421,24 @@ func (g *game) tryTurn(seat int, decision bot.Decision) bool {
 	}
 }
 
-func (g *game) fallbackTurn(seat int) error {
+func (g *game) fallbackTurn(seat int) (constant.ClaimKind, error) {
 	current := g.table.Hand
 	if current.Phase != constant.HandPhasePlaying || current.ActingSeat != seat {
-		return nil
+		return 0, nil
 	}
 	for _, option := range current.TurnOptions {
 		if option.Kind != constant.ClaimKindHu {
 			continue
 		}
 		if err := g.actions.Claim(g.table, seat, "", option.Kind, option.Tile, g.now, emitter{}); err == nil {
-			return nil
+			return constant.ClaimKindHu, nil
 		}
 		break
 	}
 	if err := g.actions.AutoDiscard(g.table, seat, g.now, emitter{}); err != nil {
-		return fmt.Errorf("auto discard seat %d: %w", seat, err)
+		return 0, fmt.Errorf("auto discard seat %d: %w", seat, err)
 	}
-	return nil
+	return 0, nil
 }
 
 func (g *game) claiming() error {
@@ -322,13 +463,19 @@ func (g *game) claiming() error {
 		}
 		observation := bot.Observe(g.table, current, seat)
 		decision, err := g.decide(seat, observation)
-		if err == nil && g.tryClaim(seat, decision, window) {
-			continue
+		kind := decision.ClaimKind
+		if err != nil || !g.tryClaim(seat, decision, window) {
+			g.fallback[seat]++
+			kind, err = g.fallbackClaim(seat, window)
+			if err != nil {
+				return err
+			}
 		}
-		g.fallback[seat]++
-		if err := g.fallbackClaim(seat, window); err != nil {
-			return err
+		choices := &g.huChoices[seat].Discard
+		if window.RobKong {
+			choices = &g.huChoices[seat].RobKong
 		}
+		choices.record(window.Options[seat], kind)
 	}
 	return nil
 }
@@ -350,25 +497,25 @@ func (g *game) tryClaim(seat int, decision bot.Decision, window *entity.ClaimWin
 	}
 }
 
-func (g *game) fallbackClaim(seat int, window *entity.ClaimWindow) error {
+func (g *game) fallbackClaim(seat int, window *entity.ClaimWindow) (constant.ClaimKind, error) {
 	current := g.table.Hand
 	if current.Phase != constant.HandPhaseClaiming || current.ClaimWindow == nil ||
 		current.ClaimWindow.Id != window.Id {
-		return nil
+		return constant.ClaimKindPass, nil
 	}
 	for _, option := range window.Options[seat] {
 		if option.Kind != constant.ClaimKindHu {
 			continue
 		}
 		if err := g.actions.Claim(g.table, seat, window.Id, option.Kind, option.Tile, g.now, emitter{}); err == nil {
-			return nil
+			return constant.ClaimKindHu, nil
 		}
 		break
 	}
 	if err := g.actions.Pass(g.table, seat, window.Id, g.now, emitter{}); err != nil {
-		return fmt.Errorf("fallback pass seat %d: %w", seat, err)
+		return 0, fmt.Errorf("fallback pass seat %d: %w", seat, err)
 	}
-	return nil
+	return constant.ClaimKindPass, nil
 }
 
 func (g *game) decide(seat int, observation bot.Observation) (decision bot.Decision, err error) {
@@ -379,7 +526,14 @@ func (g *game) decide(seat int, observation bot.Observation) (decision bot.Decis
 	defer cancel()
 	start := time.Now()
 	defer func() {
-		stats.durations = append(stats.durations, time.Since(start))
+		elapsed := time.Since(start)
+		stats.durations = append(stats.durations, elapsed)
+		switch observation.Phase {
+		case constant.HandPhaseExchange:
+			stats.ExchangeMS = durationMS(elapsed)
+		case constant.HandPhaseDingque:
+			stats.DingqueMS = durationMS(elapsed)
+		}
 		if recovered := recover(); recovered != nil {
 			stats.Panics++
 			decision = bot.Decision{}
@@ -399,16 +553,23 @@ func (g *game) result() (*GameResult, error) {
 		return nil, fmt.Errorf("hand %s ended without settlement", current.Id)
 	}
 	result := &GameResult{
-		Seed:   g.config.Seed,
-		HandId: current.Id,
-		Steps:  g.steps,
-		Reason: current.EndReason,
-		Faults: append([]string(nil), g.faults...),
+		Seed:              g.config.Seed,
+		HandId:            current.Id,
+		Opening:           g.config.Opening,
+		DealerSeat:        current.DealerSeat,
+		ExchangeDirection: current.ExchangeDirection,
+		Steps:             g.steps,
+		Reason:            current.EndReason,
+		Faults:            append([]string(nil), g.faults...),
+	}
+	if preHand := g.table.PreHand; preHand != nil {
+		result.OpeningDice = preHand.Rolls[len(preHand.Rolls)-1].Dice
 	}
 	var total int64
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		seatResult := &result.Seats[seat]
 		seatResult.Seat = seat
+		seatResult.HuChoices = g.huChoices[seat]
 		seatResult.Decisions = g.stats[seat]
 		finalizeStats(&seatResult.Decisions)
 		entry := findEntry(settlement, seat)
@@ -446,29 +607,7 @@ func (g *game) result() (*GameResult, error) {
 	if total != 0 {
 		return nil, fmt.Errorf("settlement is not zero-sum: total=%d", total)
 	}
-	for index := range current.Wins {
-		win := &current.Wins[index]
-		if win.Seat < 0 || win.Seat >= constant.SeatCount {
-			continue
-		}
-		seatResult := &result.Seats[win.Seat]
-		seatResult.Wins++
-		seatResult.WinFanTotal += win.FanTotal
-		switch {
-		case win.SelfDraw:
-			seatResult.SelfDrawWins++
-		case win.RobKong:
-			seatResult.RobKongWins++
-			if win.FromSeat >= 0 && win.FromSeat < constant.SeatCount {
-				result.Seats[win.FromSeat].RobbedKong++
-			}
-		default:
-			seatResult.DiscardWins++
-			if win.FromSeat >= 0 && win.FromSeat < constant.SeatCount {
-				result.Seats[win.FromSeat].DealtIn++
-			}
-		}
-	}
+	recordWins(result, current.Wins)
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		if g.fallback[seat] == 0 {
 			continue
@@ -478,6 +617,61 @@ func (g *game) result() (*GameResult, error) {
 			fmt.Sprintf("seat %d used %d mechanical fallbacks", seat, g.fallback[seat]))
 	}
 	return result, nil
+}
+
+func recordWins(result *GameResult, wins []entity.Win) {
+	var discardLossAt [constant.SeatCount]int64
+	var discardLossCount [constant.SeatCount]int
+	for index := range wins {
+		win := &wins[index]
+		if win.Seat < 0 || win.Seat >= constant.SeatCount {
+			continue
+		}
+		seatResult := &result.Seats[win.Seat]
+		seatResult.Wins++
+		seatResult.WinFanTotal += win.FanTotal
+		if win.FanTotal >= highFanThreshold {
+			for _, payer := range win.Payers {
+				result.Seats[payer].HighFanLoss += win.Multiplier
+			}
+		}
+		switch {
+		case win.SelfDraw:
+			seatResult.SelfDrawWins++
+			seatResult.SelfDrawScore += win.Multiplier * int64(len(win.Payers))
+			for _, payer := range win.Payers {
+				result.Seats[payer].SelfDrawScore -= win.Multiplier
+			}
+		case win.RobKong:
+			seatResult.RobKongWins++
+			if win.FromSeat >= 0 && win.FromSeat < constant.SeatCount {
+				result.Seats[win.FromSeat].RobbedKong++
+				result.Seats[win.FromSeat].RobbedKongLoss += win.Multiplier
+			}
+		default:
+			seatResult.DiscardWins++
+			if win.FromSeat >= 0 && win.FromSeat < constant.SeatCount {
+				payer := &result.Seats[win.FromSeat]
+				payer.DealtIn++
+				payer.DealInLoss += win.Multiplier
+				if win.FanTotal >= highFanThreshold {
+					payer.HighFanDealIns++
+					payer.HighFanDealInLoss += win.Multiplier
+					payer.HighFanDealInLossByWinner[win.Seat] += win.Multiplier
+				}
+				// Arena advances its clock after each phase, so all wins
+				// from the same discard have the same timestamp.
+				if discardLossAt[win.FromSeat] != win.At {
+					discardLossAt[win.FromSeat] = win.At
+					discardLossCount[win.FromSeat] = 0
+				}
+				discardLossCount[win.FromSeat]++
+				if discardLossCount[win.FromSeat] == 2 {
+					payer.MultiDealIns++
+				}
+			}
+		}
+	}
 }
 
 func finalizeStats(stats *DecisionStats) {
@@ -493,6 +687,7 @@ func finalizeStats(stats *DecisionStats) {
 	stats.MeanMS = float64(total) / float64(time.Millisecond) / float64(len(sorted))
 	stats.P50MS = durationMS(percentile(sorted, 50))
 	stats.P95MS = durationMS(percentile(sorted, 95))
+	stats.P99MS = durationMS(percentile(sorted, 99))
 }
 
 func percentile(sorted []time.Duration, percent int) time.Duration {

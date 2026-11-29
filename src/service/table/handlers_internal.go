@@ -239,17 +239,25 @@ func (a *Actor) maybeScheduleBots(ctx context.Context) {
 		return
 	}
 	switch current.Phase {
-	case constant.HandPhaseDingque:
+	case constant.HandPhaseExchange, constant.HandPhaseDingque:
+		task, deadline := bot.TaskKindDingque, current.DingqueDeadline
+		if current.Phase == constant.HandPhaseExchange {
+			task, deadline = bot.TaskKindExchange, current.ExchangeDeadline
+		}
 		for seat := 0; seat < constant.SeatCount; seat++ {
 			player := current.Players[seat]
-			if player == nil || !player.IsBot || player.HasDingque {
+			if player == nil || !player.IsBot {
 				continue
 			}
-			key := fmt.Sprintf("%s|d|%d|%d", current.Id, seat, current.DingqueDeadline)
+			if current.Phase == constant.HandPhaseExchange && len(player.ExchangeTiles) != 0 ||
+				current.Phase == constant.HandPhaseDingque && player.HasDingque {
+				continue
+			}
+			key := fmt.Sprintf("%s|%d|%d|%d", current.Id, task, seat, deadline)
 			if _, pending := a.botPending[key]; pending {
 				continue
 			}
-			a.launchBot(ctx, key, seat, current, bot.TaskKindDingque, "", current.DingqueDeadline)
+			a.launchBot(ctx, key, seat, current, task, "", deadline)
 		}
 	case constant.HandPhasePlaying:
 		seat := current.ActingSeat
@@ -382,6 +390,11 @@ func (a *Actor) handleBotResult(ctx context.Context, event internalEvent) {
 		return
 	}
 	switch event.phase {
+	case constant.HandPhaseExchange:
+		if event.task != bot.TaskKindExchange || current.ExchangeDeadline != event.deadline {
+			return
+		}
+		a.handleExchangeResult(ctx, current, event, now)
 	case constant.HandPhaseDingque:
 		if event.task != bot.TaskKindDingque {
 			return
@@ -414,6 +427,21 @@ func (a *Actor) handleBotResult(ctx context.Context, event internalEvent) {
 		return
 	}
 	a.afterMutation(ctx, now)
+}
+
+func (a *Actor) handleExchangeResult(ctx context.Context, current *entity.Hand, event internalEvent, now int64) {
+	player := current.PlayerAt(event.seat)
+	if player == nil || !player.IsBot || len(player.ExchangeTiles) != 0 {
+		return
+	}
+	if now < current.ExchangeDeadline && event.err == nil && event.decision.Kind == bot.TaskKindExchange {
+		if err := a.start.Exchange(a.table, event.seat, event.decision.ExchangeTiles[:], false, now, a); err == nil {
+			return
+		}
+	}
+	if err := a.start.AutoExchange(a.table, event.seat, false, now, a); err != nil {
+		log.CtxErrorFmt(ctx, "bot fallback exchange table %s: %v", a.table.Id, err)
+	}
 }
 
 func (a *Actor) handleDingqueResult(ctx context.Context, current *entity.Hand, event internalEvent, now int64) {

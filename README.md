@@ -48,24 +48,95 @@
 
 决策链路：
 
-- `Observation` 只含自己的手牌/摸牌、公开弃牌/副露/定缺/手牌数、已胡明牌与公开账本，不含牌墙顺序和其他玩家手牌。
-- 定缺：枚举三门，按清缺后的向听/有效进张/番值打分；`EnableDingqueMC` 可换成摸牌采样版，默认关闭。
-- 出牌：向听（含七对）+ 有效进张 + 精确番值（调 `rule.EvaluateWin`）+ 未听牌时的番潜力；对 top 候选用不可见牌池无放回采样估计点炮危险，可选叠加剧目进程放大（`danger.progress_weight`）、筋牌折减（`danger.suji_penalty`）与可见三张的壁折减（`danger.visible_wall_penalty`）；`danger.sampling=conditioned` 时隐藏手牌按对手已弃同牌、已弃花色与副露花色加权采样；尾盘默认用有界 rollout：枚举候选弃牌，按采样隐藏手牌与牌墙把剩余牌墙打完（含初始弃牌胡、一炮多响、最后一张海底；`endgame.simulate_claims` 打开后还会模拟碰/直杠、杠后墙尾补牌与杠分），用 `rule.Settle` 精确结算查大叫/花猪，取期望最高者；超时或平局回退「避免花猪 > 保持听牌 > 最大听牌番 > 安全度」。
-- 鸣牌：有胡必胡；碰/直杠/补杠比较鸣后手牌与过牌的价值差，补杠乘上被抢杠概率与赔付；`ClaimMargin` 控制最小收益。杠后补牌从不可见池采样，续行出牌按完整进攻模型估值（`Kong.FullContinuation`）。
-- 自己回合：先自摸胡，再比较暗杠/补杠与最佳出牌；仍有定缺牌时只打缺门。
-- 决策失败/超时由 Actor 兜底：有胡先胡，否则机械出牌或过牌。
+- `Observation` 包含自己的手牌和换出牌，以及公开的弃牌历史、副露、定缺、手牌数和账本。机器人据此从不可见牌池采样。
+- 换三张和定缺沿用异步调度和超时兜底。`enable_smart_exchange` 枚举合法的同花色三张组合，按采样换回后的牌形和清缺成本打分。`enable_shape_dingque` 在庄家和闲家的手牌上比较向听、有效进张和清缺成本。
+- 出牌结合向听、有效进张、番值和点炮危险。`enable_correct_seven_pairs` 让龙七对的一根在向听中计为两对。`enable_pattern_targets` 根据牌面剩余张数和摸牌机会评估清一色、碰碰胡、七对等路线。`enable_live_wait_value` 分别估计活张胡牌及查大叫的价值。
+- `danger.sampling=informed` 根据对手已经清缺的证据、自己换出的牌和各席手牌数采样，包含已胡座位扣住的暗手牌。`danger.model=exact` 按所有可能胡牌的对手分别计入实际赔额。
+- 鸣牌和自摸默认先判断胡牌。配置 `win_policy` 后，小额胡牌有足够的活张升级机会时，机器人会用同规则续行模拟比较继续打的净分与立即胡的收益。自摸以当下未胡的付款人数估值，牌墙偏短或抢杠时直接胡。
+- 尾盘 rollout 用 `rule.Settle` 结算查大叫和查花猪。`endgame.action_ev` 可以在同批采样牌局上比较出牌、过牌、碰、直杠、暗杠和补杠，计入一炮多响、抢杠和杠后番。决策失败时 Actor 优先执行合法胡牌，其余动作使用机械兜底。
 
 强度评测与调参（纯 CPU，无深度学习/GPU）：
 
-- `src/service/bot/arena` 提供无头四人对局：同一 seed 同一牌墙、候选座位轮转；指标含每手均分、和牌、点炮、花猪、听牌、杠与决策 p50/p95/p99。对手池：`production`（冻结生产快照）、`balanced_v2`（`balanced-v3` 之前的冻结快照）、`efficiency`（冻结只比牌效率）、`aggressive`（低防守重番数）、`defensive`（高防守低鸣牌）、`mechanical`（机械规则）、`configured`（指定配置）与四座异构联赛（`production,aggressive,defensive,efficiency`）。
+- `src/service/bot/arena` 默认用同一 seed 生成牌墙、庄家和换牌骰点，并轮转候选座位。`-opening legacy` 保留直接定缺的历史流程。`-replace-seats 0,1,2` 可固定替换三个座位，比较两组三机器人面对同一名高番对手时的战绩。报告含每手净分、各番数胡牌分布、5 番及以上赔付、放弃胡牌次数、下尾分位和决策延迟。
+- `high_fan_deal_in_loss` 统计每手每候选座因弃牌被胡 5 番及以上所付的分，含杠上炮。一炮多响按胡家分别计分。分组评测另有 `external_high_fan_deal_in_loss`，只统计付给未替换对手的部分。这两个指标均排除自摸和抢杠赔付，差值为负表示少赔。
+- `production` 对应当前生产快照。`balanced_v8`、`balanced_v7`、`balanced_v6`、`balanced_v5`、`balanced_v4`、`balanced_v3` 和 `balanced_v2` 可用于固定版本回放。可用独立的 `high_fan` 对手测试高番进攻，也可使用 `aggressive`、`defensive`、`efficiency`、`mechanical`、`configured:<path>` 或四座异构池。
 - 评测方法（P0 加固）：
-  - 冻结对照：`arena.FrozenProductionConfig()` / `FrozenBalancedV2Config()` / `FrozenEfficiencyConfig()` 是显式完整字面量，配置指纹由 golden 测试锁定，不随 `DefaultConfig()` 漂移；采纳新默认时同一次改动更新 `DefaultConfig`、冻结快照与指纹。
+  - 每个基准配置的指纹由 golden 测试锁定。采纳新默认时一并更新 `DefaultConfig`、生产快照和指纹，保留历史快照。
   - 同牌同流：h2h 中候选与基线同 seed、同 `HandId`、同对手池键，逐局重建 decider；`-deterministic` 用固定预算替代墙钟 deadline，结果可复现。
-  - 统计与采纳：每次 h2h/eval ≥2000 seeds（8000 座位样本），候选与基线逐 seed 配对，按 seed 聚类 bootstrap 95% CI。采纳规则固定为 `pairedMean > minEffect && clusterLow > 0 && seeds >= 2000 && faulted == 0 && p95 <= maxP95`（可选 `p99 <= maxP99`）；未过线项默认关闭并保留负面报告。
-  - 决策预算：`Budget.DecisionLimitMS = 5000` 是算法硬上限（Actor 侧 5.5s 安全超时），采纳门按 `-max-p95-ms 500` 控制算法决策 p95；`BotDelay` 的 0.5~2s 是每个机器人操作前的拟人节奏等待，与决策计算并行、不计入算法门限，也不会截断决策；生产实测 p50 1.7ms / p95 20.9ms / p99 34.4ms（300 seeds，wall-clock，零兜底）。
-- 配置门与 held-out 结论（各 2000 个全新 seed、零故障；均分差为每手每座，括号内为聚类 95% CI）：
+  - 正式评测使用至少 2000 个独立 seed，按 seed 配对并聚类 bootstrap 95% CI。采纳条件为 `pairedMean > minEffect && clusterLow > 0 && seeds >= 2000 && faulted == 0 && p95 <= maxP95`，也可追加 `p99 <= maxP99`。
+  - `Budget.DecisionLimitMS = 5000` 是算法硬上限（Actor 侧 5.5s 安全超时）。采纳门按 `-max-p95-ms 500` 控制算法决策 p95。`BotDelay` 的 0.5~2s 是与决策计算并行的拟人等待。它不计入算法门限，也不会截断决策。
+- `balanced-v8` 启用 `endgame.mode=dict`。牌墙剩最后 6 张时，能听牌的弃牌选项优先比较最大番，随后比较出牌危险度。未听牌时优先选择危险度最低的牌。该选择直接使用 16 组暗手牌采样得到的危险度。
 
-  | 门 | 配置 | 当前默认 | held-out 结论 |
+  调参约 167.3 万局。候选锁定后，与 `balanced_v7` 在 52 个互不重叠的种子区段上配对对照，共 552,000 个独立种子、1,176,000 局。深追主场四个对手座位各 48,000 个种子。95% 置信区间用 4,000 次按种子重采样估计。
+
+  | 留出牌桌 | 独立种子 | 每手每座净分差（95% CI） |
+  | --- | ---: | ---: |
+  | 三机器人对原版深追高番 | 192,000 | **+0.0154**（+0.0100 到 +0.0210） |
+  | 三机器人对新版深追高番 | 40,000 | +0.0007（−0.0108 到 +0.0119） |
+  | 旧版快攻压力 | 64,000 | **+0.0276**（+0.0032 到 +0.0514） |
+  | 三机器人对旧版 `high_fan` | 64,000 | **+0.0171**（+0.0094 到 +0.0250） |
+  | 爆发快攻 | 32,000 | +0.0496（+0.0232 到 +0.0794） |
+  | 双快攻 | 24,000 | +0.0668（+0.0378 到 +0.1030） |
+  | 单机器人对三个 v7，轮换四座 | 24,000 | +0.0181（−0.0076 到 +0.0410） |
+  | 三机器人对一个 v7 | 32,000 | +0.0101（+0.0009 到 +0.0197） |
+  | 混合阵容 | 40,000 | +0.0135（−0.0093 到 +0.0363） |
+  | 双防守 | 40,000 | −0.0086（−0.0370 到 +0.0170） |
+  | 十类牌桌等权平均 | 552,000 | **+0.0210**（+0.0143 到 +0.0280） |
+
+  原版深追主场直接付给对手的 5 番及以上点炮赔分从每手每座 0.18644 降至 0.18258，下降 2.1%（差 −0.00386，95% CI −0.00581 到 −0.00194）。同桌付给所有胡家的此类赔分从 0.51925 降至 0.51192。回归桌均未检出净分下降，双防守桌的点估计为负。留出对局均无故障或机械兜底。单 worker 墙钟测试在深追和旧版快攻的候选决策 p95 分别为 0.195 ms 和 0.195 ms。
+
+  原版深追对手配置可保存为 `deep-high-v5.json`。配置为 `{"version":"balanced-v5","fan_weight":14,"fan_potential_weight":6,"fan_potential_max_shanten":4,"claim_margin":4,"defense_weight":0.7,"enable_shape_dingque":true}`。
+
+- `balanced-v7` 将听牌估值改为按活张和剩余摸牌机会计算，启用 `race.meld_pressure_discount=0.5`，按仍在打牌的对手副露进度降低未成形高番路线的估值。碰牌每跳过一个未胡对手的摸牌机会，增加 `claim.skipped_draw_weight=0.75` 的估值，次数以剩余牌墙为上限。
+
+  本轮完成 3,139,776 局。锁定候选后，用 40 个新种子区段与冻结的 `balanced_v6` 做真实换三张对照。快攻主场覆盖四座和两种对手顺序，三机器人对旧版高番覆盖四个对手座位。
+
+  | 留出牌桌 | 独立种子 | 每手每座净分差（95% CI） |
+  | --- | ---: | ---: |
+  | 快攻压力 | 120,000 | **+0.111**（+0.046 到 +0.172） |
+  | 三机器人对旧版 `high_fan` | 96,000 | **+0.044**（+0.015 到 +0.072） |
+  | 爆发快攻 | 48,000 | +0.133（+0.032 到 +0.232） |
+  | 三机器人对深追高番 | 48,000 | +0.022（−0.023 到 +0.067） |
+  | 单机器人对三个 v6，轮换四座 | 40,000 | +0.170（+0.120 到 +0.220） |
+  | 三机器人对一个 v6 | 40,000 | +0.066（+0.017 到 +0.116） |
+  | 混合阵容 | 64,000 | +0.168（+0.080 到 +0.254） |
+  | 双防守 | 56,000 | +0.205（+0.112 到 +0.293） |
+  | 八类牌桌等权平均 | 512,000 | **+0.115**（+0.091 到 +0.139） |
+
+  114.4 万局留出对局均无兜底。快攻主场胡牌率从 69.53% 升至 71.76%，每百座手点炮次数从 43.36 降至 42.44。对旧版高番时，每手每座的 5 番及以上赔付从 1.752 降至 1.727 分，胡牌率从 68.83% 升至 70.43%。单 worker 墙钟测试的决策 p95 在两个主场景分别为 0.25ms 和 0.23ms。
+
+- `balanced-v6` 启用牌形定缺，将智能换三张采样从 8 增至 16，`fan_weight` 从 10 调至 4，`fan_potential_max_shanten` 从 2 扩至 4。本轮调参和留出评测共完成 1,620,288 局。锁定一个候选后，使用 16 个新种子区段对照冻结的 `balanced_v5`。
+
+  | 留出牌桌 | 独立种子 | 每手每座净分差（95% CI） |
+  | --- | ---: | ---: |
+  | 单候选对三个 v5，轮换四座 | 24,000 | **+0.169**（+0.085 到 +0.251） |
+  | 三候选对一个 v5 | 32,000 | +0.063（−0.015 到 +0.141） |
+  | 三候选对旧版 `high_fan` | 32,000 | +0.003（−0.065 到 +0.072） |
+  | 三候选对基于 v5 的深追高番对手 | 32,000 | +0.073（−0.007 到 +0.151） |
+  | 单候选对快攻、防守、深追高番的混合阵容 | 32,000 | **+0.211**（+0.051 到 +0.363） |
+  | 快攻压力 | 20,000 | −0.035（−0.205 到 +0.140） |
+  | 双防守 | 20,000 | +0.043（−0.140 到 +0.227） |
+  | 七类牌桌等权平均 | 192,000 | **+0.075**（+0.028 到 +0.121） |
+
+  45.6 万局留出对局均无兜底。各牌桌分别按种子配对重采样后取等权平均，双侧各截尾 1% 时净分差为 +0.046。留出样本的 5 番及以上胡牌由 17,284 次增至 17,982 次，胡牌率从 68.97% 降至 68.53%。独立单 worker 墙钟测试的决策 p95 为 0.22ms，换三张 p95 为 0.40ms。有效进张按候选摸牌增量更新花色向听，危险评估复用样本手牌计数。相同 1,024 局交替重放的逐种子结果一致，用户态 CPU 时间平均从 5.54 秒降至 4.23 秒。
+
+- `balanced-v5` 默认启用智能换三张，并将 `fan_weight` 从 4 提至 10，`fan_potential_weight` 从 1 提至 4。对照均为冻结的 `balanced_v4`，使用真实换三张开局，分差为每手每机器人净分。
+
+  | 牌桌 | 独立种子 | 净分差（聚类 95% CI） |
+  | --- | ---: | ---: |
+  | 单机器人对三个 v4，轮换四座 | 6,000 | **+0.375**（+0.179 到 +0.571） |
+  | 三机器人对 `high_fan`，首轮 | 12,000 | +0.130（−0.003 到 +0.265） |
+  | 三机器人对 `high_fan`，独立复验 | 24,000 | **+0.112**（+0.015 到 +0.203） |
+  | 单机器人对 `aggressive`、`defensive`、`high_fan`，首轮 | 8,000 | −0.212（−0.558 到 +0.136） |
+  | 同一异构池，独立复验 | 10,000 | +0.738（+0.434 到 +1.058） |
+
+  五组均无兜底。四座轮换的 5 番及以上胡牌由 690 次增至 933 次，胡牌率从 69.73% 降至 69.12%。三机器人复验的第 5 百分位从 −14 降至 −15。异构池的两批净分差波动较大。独立单 worker 的 512 种子墙钟测试中，决策 p95 为 0.32ms，p99 为 0.84ms，换三张 p95 为 0.32ms。向听改用等价的单花色动态规划和按需缓存，新旧算法重放相同 64 局的结算结果一致，运行时间从 1.22 秒降至 0.25 秒。
+- `balanced-v4` 默认修正龙七对向听，并启用按活张和成牌距离估值的高番路线。三机器人对一名 `high_fan` 的 4000 个独立 seed 复验中，每手每机器人净分差为 **+0.115**（95% CI +0.004 到 +0.229）。机器人 5 番及以上胡牌由 303 次增至 360 次，决策 p95 为 19.7ms，零兜底。
+- 三机器人对一名 `high_fan` 的 2000-seed 实验中，保守小胡取舍与高番路线组合的净分差为 +0.138（95% CI −0.018 到 +0.301）。常规小胡取舍把机器人 5% 分位从 −14 降至 −16。`win_policy`、智能换三张、牌形定缺、新危险模型和统一尾盘搜索均可独立评测。
+- 将番值和番潜力权重分别提高到 5、1.5 的替代配置，在 2000 个异构对手池 seed 上净分差为 +0.184（95% CI +0.011 到 +0.402）。同一配置在 3000 个三机器人对高番对手的 seed 上净分差为 +0.022（−0.026 到 +0.074）。
+- `balanced-v3` 历史评测从定缺开始。各实验使用 2000 个独立 seed，均分差为每手每座，括号内为聚类 95% CI。
+
+  | 门 | 配置 | 当时默认 | held-out 结论 |
   |---|---|---|---|
   | P1 番潜力 | `fan_potential_weight` | 1 | 采纳 +0.147（+0.052~+0.248） |
   | P1 听牌期望番 | `wait_fan_mode=copies` | max | 拒绝 +0.023（-0.039~+0.083） |
@@ -85,7 +156,7 @@
 
   其余门（`danger.sampling=conditioned`、`kong.conditioned_replacement/post_kong_danger/exact_rob`、`claim.rebuild_post_claim`、`lookahead`、`race`、`pimc`）默认关闭；开发网格中的负面组合（如 p2 条件采样、p4 单门除 full_continuation 外均 ≤0 或无效应）不进入生产。P7 三项在 300-seed 网格上曾显示 +0.09~+0.23 的小幅正信号，2000-seed held-out 全部回落到 0 附近，按选择偏差处理，不进入生产。P8 四项（尾盘碰杠模拟、危险筋/壁/巡目读牌、conditioned 危险采样、定缺 48 采样）已实现并保留运行时开关，2000-seed held-out 均未过门（conditioned+读牌组合在 4M 的独立 held-out 上复测），默认保持关闭。
 - 最终 held-out 强度（2000 个全新 seed、10000 局、零故障，组合候选 vs 冻结 `balanced-v2`）：每手每座均分 **+0.365**（+0.154~+0.544），综合分 +0.348（+0.126~+0.534），决策 p95 16.3ms（基线 16.0ms）。稳健性池：对冻结 efficiency **+0.629**（+0.395~+0.862），对 mechanical **+7.086**（+6.702~+7.501），对 `efficiency,production,mechanical,efficiency` 联赛 **+2.716**（+2.469~+2.965）。
-- 当前生产参数为 `DefaultConfig()`（`balanced-v3`）：在 `balanced-v2` 上按上述规则采纳 P1 番潜力、P3 尾盘 rollout（4/2）与 P4 杠完整续行；三只机器人仍共用这一份配置。P7、P8 未采纳任何策略参数，生产配置只把决策硬上限从 1200ms 放宽到 5000ms，采纳门槛按 p95 ≤ 500ms。
+- `balanced-v3` 在 `balanced-v2` 上采纳 P1 番潜力、P3 尾盘 rollout（4/2）与 P4 杠完整续行。决策硬上限从 1200ms 放宽到 5000ms，采纳门槛使用 p95 ≤ 500ms。
 - 异构联赛基准（2000 个 held-out seed、零故障）：默认四座联赛从旧弱池 `efficiency,production,mechanical,efficiency` 换成 `production,aggressive,defensive,efficiency` 后，生产对联赛每手每座均分为 **+0.244**（+0.015~+0.439）；同一池上危险读牌 +0.205（-0.019~+0.422）、尾盘碰杠 +0.251（+0.027~+0.447），相对生产基线的点估计差分别为 -0.039、+0.007，均无改进迹象。旧池 +2.716 主要来自 mechanical 弱对手，新池把自博弈基准显著收紧。
 - `cmd/bot-tune` 支持单参数扫描、多参数搜索、消融、h2h、单配置 eval 与稳健性验证：
 
@@ -94,10 +165,27 @@
   go run ./cmd/bot-tune -mode search -val-seeds 300 -iterations 100 -workers 10 -out search.json
   go run ./cmd/bot-tune -mode ablate -val-seeds 300 -workers 10 -out ablate.json
   go run ./cmd/bot-tune -mode validate -test-seeds 400 -workers 10 -out final.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 16000 -seed-offset 600000000 \
+    -config-base balanced_v8 -opponents configured:deep-high-v5.json,balanced_v7,balanced_v7,balanced_v7 \
+    -replace-seats 1,2,3 -adopt -max-p95-ms 500 -dump-seed-diffs v8-deep.jsonl -out v8-deep.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 12000 -seed-offset 213000000 \
+    -config-base balanced_v7 -opponents balanced_v6,balanced_v6,balanced_v6,high_fan \
+    -replace-seats 0,1,2 -adopt -max-p95-ms 500 -out v7-v6-high-fan.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 12000 -seed-offset 51100000 \
+    -config-base balanced_v6 -opponents balanced_v5 -adopt -max-p95-ms 500 -out v6-v5.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 6000 -seed-offset 25100000 \
+    -config-base balanced_v5 -opponents balanced_v4 -adopt -max-p95-ms 500 -out v5-v4.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 24000 -seed-offset 27100000 \
+    -config-base balanced_v5 -opponents balanced_v4,balanced_v4,balanced_v4,high_fan \
+    -replace-seats 0,1,2 -adopt -max-p95-ms 500 -out v5-high-fan.json
   go run ./cmd/bot-tune -mode h2h -seeds 2000 -workers 10 -deterministic \
     -config-base production -config delta.json -opponents production -max-p95-ms 500 -out h2h.json
   go run ./cmd/bot-tune -mode eval -seeds 2000 -seed-offset 2000000 -workers 10 \
     -config-base production -config delta.json -opponents production -adopt -max-p95-ms 500 -out gate.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 2000 -seed-offset 6600000 \
+    -config-base balanced_v3 -opponents balanced_v3,balanced_v3,balanced_v3,high_fan \
+    -replace-seats 0,1,2 -candidate current=current.json -candidate challenger=challenger.json \
+    -deterministic=false -adopt -max-p95-ms 500 -dump-seed-diffs paired.jsonl -out grouped.json
   ```
 
   train/validation/test seed 严格分离，最终强度只看 held-out test。

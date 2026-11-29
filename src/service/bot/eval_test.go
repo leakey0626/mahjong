@@ -175,6 +175,67 @@ func TestShantenKnownHands(t *testing.T) {
 	}
 }
 
+func TestDragonSevenPairsCountsOnlyWinningCopies(t *testing.T) {
+	hand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 1, 1, 1, 4, 4, 7, 7),
+		tilesOf(constant.SuitTiao, 2, 2, 5, 5, 8),
+	)
+	wait := tile(constant.SuitTiao, 8)
+	observation := Observation{OwnTiles: hand, OwnDingqueSuit: constant.SuitTong, OwnHasDingque: true}
+	observation.Discards[1] = []entity.Tile{wait}
+	config := DefaultConfig()
+	config.EnableCorrectSevenPairs = true
+	engine := NewEngine(rule.NewSichuan(), config)
+	assessment := engine.assess13(observation, hand, nil)
+	if assessment.Shanten != 0 || len(assessment.Waits) != 1 || !assessment.Waits[0].Equal(wait) || assessment.Ukeire != 2 {
+		t.Fatalf("dragon seven pairs assessment = %+v, want tenpai on two 8 tiao", assessment)
+	}
+	if shanten := engine.shanten(addTile(hand, wait), 0); shanten != -1 {
+		t.Fatalf("complete dragon seven pairs shanten = %d, want -1", shanten)
+	}
+	observation.Discards[1] = []entity.Tile{wait, wait, wait}
+	assessment = engine.assess13(observation, hand, nil)
+	if !assessment.Ting || assessment.Ukeire != 0 {
+		t.Fatalf("exhausted dragon seven pairs assessment = %+v, want formal tenpai with zero copies", assessment)
+	}
+}
+
+func TestUkeireMatchesFullShantenRecalculation(t *testing.T) {
+	rng := rand.New(rand.NewSource(54331))
+	for meldCount := 0; meldCount <= meldLimit; meldCount++ {
+		for sample := 0; sample < 100; sample++ {
+			dingque := constant.Suit(sample % (constant.SuitCount + 1))
+			concealed, melds := randomConcealedHand(rng, dingque, meldCount)
+			observation := Observation{
+				OwnTiles: concealed, OwnMelds: melds,
+				OwnDingqueSuit: dingque, OwnHasDingque: dingque.Valid(),
+			}
+			observation.Melds[0] = melds
+			for range 8 {
+				observation.Discards[1] = append(observation.Discards[1], kindTile(rng.Intn(tileKindCount)))
+			}
+			remaining := remainingCounts(observation)
+			for _, correct := range []bool{false, true} {
+				engine := Engine{config: Config{EnableCorrectSevenPairs: correct}}
+				assessment := engine.assessLight(observation, concealed, melds)
+				if assessment.Shanten <= 0 || correct && assessment.Ting {
+					continue
+				}
+				want := 0
+				for kind, copies := range remaining {
+					drawn := kindTile(kind)
+					if copies > 0 && drawn.Suit != dingque && engine.shanten(addTile(concealed, drawn), meldCount) < assessment.Shanten {
+						want += copies
+					}
+				}
+				if got := engine.ukeireOf(concealed, melds, assessment, observation); got != want {
+					t.Fatalf("concealed %v, %d melds, dingque %d, correct seven pairs %t: ukeire %d, want %d", concealed, meldCount, dingque, correct, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestAssessWaitsAndUkeire(t *testing.T) {
 	hand := concatTiles(
 		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),

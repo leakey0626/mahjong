@@ -226,7 +226,7 @@ func TestExchangeDirectionUsesBothDice(t *testing.T) {
 		{11, constant.ExchangeOpposite, true},
 		{12, constant.ExchangePrevious, true},
 	} {
-		if direction, ok := exchangeDirectionFromTotal(test.total); direction != test.direction || ok != test.ok {
+		if direction, ok := entity.ExchangeDirectionFromTotal(test.total); direction != test.direction || ok != test.ok {
 			t.Errorf("dice total %d: got (%d, %t), want (%d, %t)", test.total, direction, ok, test.direction, test.ok)
 		}
 	}

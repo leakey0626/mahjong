@@ -8,17 +8,47 @@ import (
 )
 
 const (
-	goldenProductionFingerprint = "fa34ef3535d05b8d2c61c5f64ee4d7fe8e9798f6c30d4eb0d1cec080f1c035d6"
+	goldenProductionFingerprint = goldenBalancedV8Fingerprint
+	goldenBalancedV8Fingerprint = "fa86540a66fa82311af17ab60a6bf96262f4b03f9f46da33c2648b4a2649bd48"
+	goldenBalancedV7Fingerprint = "29b2bd7361cb7bd6f183e501e3baf6e267da977198f82473f195fda4c9a3109f"
+	goldenBalancedV6Fingerprint = "9f0ed35cc872636c81d42f246ad07b08268eec144783f7f422e05999fe89b1bb"
+	goldenBalancedV5Fingerprint = "dc882269a5424fe6529e6868744fb2b765a78a609a799652eaed319a63b484a3"
+	goldenBalancedV4Fingerprint = "289c6461056f529c4d8e3593770b30ed8d4acca2da90ddbfec40247b7d1b3d24"
+	goldenBalancedV3Fingerprint = "fa34ef3535d05b8d2c61c5f64ee4d7fe8e9798f6c30d4eb0d1cec080f1c035d6"
 	goldenBalancedV2Fingerprint = "51a29326b8eadbefa7a2d5bc8b8488281af87d7db6b7bf67cb73a630e724361d"
 	goldenEfficiencyFingerprint = "6d16e9f7d6246597e9491cccddd661650ee99e181f4cbc98f19cb351fce6ccac"
 )
 
 func TestFrozenConfigFingerprints(t *testing.T) {
 	production := FrozenProductionConfig()
+	balancedV8 := FrozenBalancedV8Config()
+	balancedV7 := FrozenBalancedV7Config()
+	balancedV6 := FrozenBalancedV6Config()
+	balancedV5 := FrozenBalancedV5Config()
+	balancedV4 := FrozenBalancedV4Config()
+	balancedV3 := FrozenBalancedV3Config()
 	balancedV2 := FrozenBalancedV2Config()
 	efficiency := FrozenEfficiencyConfig()
 	if got := production.Fingerprint(); got != goldenProductionFingerprint {
 		t.Fatalf("production fingerprint = %s, want %s", got, goldenProductionFingerprint)
+	}
+	if got := balancedV8.Fingerprint(); got != goldenBalancedV8Fingerprint {
+		t.Fatalf("balanced-v8 fingerprint = %s, want %s", got, goldenBalancedV8Fingerprint)
+	}
+	if got := balancedV7.Fingerprint(); got != goldenBalancedV7Fingerprint {
+		t.Fatalf("balanced-v7 fingerprint = %s, want %s", got, goldenBalancedV7Fingerprint)
+	}
+	if got := balancedV6.Fingerprint(); got != goldenBalancedV6Fingerprint {
+		t.Fatalf("balanced-v6 fingerprint = %s, want %s", got, goldenBalancedV6Fingerprint)
+	}
+	if got := balancedV5.Fingerprint(); got != goldenBalancedV5Fingerprint {
+		t.Fatalf("balanced-v5 fingerprint = %s, want %s", got, goldenBalancedV5Fingerprint)
+	}
+	if got := balancedV4.Fingerprint(); got != goldenBalancedV4Fingerprint {
+		t.Fatalf("balanced-v4 fingerprint = %s, want %s", got, goldenBalancedV4Fingerprint)
+	}
+	if got := balancedV3.Fingerprint(); got != goldenBalancedV3Fingerprint {
+		t.Fatalf("balanced-v3 fingerprint = %s, want %s", got, goldenBalancedV3Fingerprint)
 	}
 	if got := balancedV2.Fingerprint(); got != goldenBalancedV2Fingerprint {
 		t.Fatalf("balanced-v2 fingerprint = %s, want %s", got, goldenBalancedV2Fingerprint)
@@ -27,17 +57,17 @@ func TestFrozenConfigFingerprints(t *testing.T) {
 		t.Fatalf("efficiency fingerprint = %s, want %s", got, goldenEfficiencyFingerprint)
 	}
 
-	if production.Version != "balanced-v3" || production.DefenseWeight != 1.4 ||
-		production.FanWeight != 4 || production.ClaimMargin != 2 ||
-		!production.EnableClaims || !production.EnableKongs || !production.EnablePreemption ||
-		!production.EnableEndgameEV || production.Budget.SafetySamples != 16 ||
-		production.FanPotentialWeight != 1 || production.Endgame.Mode != "rollout" ||
-		!production.Kong.FullContinuation || production.Budget.DecisionLimitMS != 5000 {
-		t.Fatalf("unexpected production snapshot: %+v", production)
+	if balancedV3.Version != "balanced-v3" || balancedV3.DefenseWeight != 1.4 ||
+		balancedV3.FanWeight != 4 || balancedV3.ClaimMargin != 2 ||
+		!balancedV3.EnableClaims || !balancedV3.EnableKongs || !balancedV3.EnablePreemption ||
+		!balancedV3.EnableEndgameEV || balancedV3.Budget.SafetySamples != 16 ||
+		balancedV3.FanPotentialWeight != 1 || balancedV3.Endgame.Mode != "rollout" ||
+		!balancedV3.Kong.FullContinuation || balancedV3.Budget.DecisionLimitMS != 5000 {
+		t.Fatalf("unexpected balancedV3 snapshot: %+v", balancedV3)
 	}
 	if balancedV2.Version != "balanced-v2" || balancedV2.FanPotentialWeight != 0 ||
 		balancedV2.Endgame.Mode != "dict" || balancedV2.Kong.FullContinuation ||
-		balancedV2.DefenseWeight != production.DefenseWeight ||
+		balancedV2.DefenseWeight != balancedV3.DefenseWeight ||
 		balancedV2.Budget.DecisionLimitMS != 5000 {
 		t.Fatalf("unexpected balanced-v2 snapshot: %+v", balancedV2)
 	}
@@ -51,21 +81,34 @@ func TestFrozenConfigFingerprints(t *testing.T) {
 	}
 	aggressive := FrozenAggressiveConfig()
 	aggressiveStyle := aggressive.Version == "aggressive" &&
-		aggressive.DefenseWeight < production.DefenseWeight &&
-		aggressive.FanWeight > production.FanWeight &&
-		aggressive.ClaimMargin < production.ClaimMargin &&
-		aggressive.FanPotentialWeight > production.FanPotentialWeight
+		aggressive.DefenseWeight < balancedV3.DefenseWeight &&
+		aggressive.FanWeight > balancedV3.FanWeight &&
+		aggressive.ClaimMargin < balancedV3.ClaimMargin &&
+		aggressive.FanPotentialWeight > balancedV3.FanPotentialWeight
 	if !aggressiveStyle {
 		t.Fatalf("unexpected aggressive snapshot: %+v", aggressive)
 	}
 	defensive := FrozenDefensiveConfig()
 	defensiveStyle := defensive.Version == "defensive" &&
-		defensive.DefenseWeight > production.DefenseWeight &&
-		defensive.FanWeight < production.FanWeight &&
-		defensive.ClaimMargin > production.ClaimMargin &&
-		defensive.FanPotentialWeight < production.FanPotentialWeight
+		defensive.DefenseWeight > balancedV3.DefenseWeight &&
+		defensive.FanWeight < balancedV3.FanWeight &&
+		defensive.ClaimMargin > balancedV3.ClaimMargin &&
+		defensive.FanPotentialWeight < balancedV3.FanPotentialWeight
 	if !defensiveStyle {
 		t.Fatalf("unexpected defensive snapshot: %+v", defensive)
+	}
+}
+
+func TestFrozenHighFanConfig(t *testing.T) {
+	baseline := FrozenBalancedV3Config()
+	highFan := FrozenHighFanConfig()
+	if err := highFan.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if highFan.FanWeight <= baseline.FanWeight || highFan.ClaimMargin <= baseline.ClaimMargin ||
+		highFan.FanPotentialWeight <= baseline.FanPotentialWeight ||
+		highFan.Budget.SafetySamples > baseline.Budget.SafetySamples {
+		t.Fatalf("unexpected high-fan snapshot: %+v", highFan)
 	}
 }
 

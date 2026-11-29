@@ -71,7 +71,6 @@ type Actor struct {
 	releaseRetryAt     int64
 	closeRetryAt       int64
 	diceAnimationUntil time.Time
-	botExchangeAt      [constant.SeatCount]time.Time
 
 	endedSettlement    *value.Settlement
 	capturedHandId     string

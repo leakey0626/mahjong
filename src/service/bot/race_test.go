@@ -52,6 +52,7 @@ func TestPayerFactorScalesFanButNotShanten(t *testing.T) {
 	}
 	config := DefaultConfig()
 	config.Race.Enabled = true
+	config.EnableLiveWaitValue = false
 	engine := NewEngine(rules, config)
 	assessment := engine.assess13(observation, tingHand, nil)
 	if !assessment.Ting {
@@ -76,6 +77,7 @@ func TestPayerFactorScalesFanButNotShanten(t *testing.T) {
 
 	quiet := DefaultConfig()
 	quiet.Race.Enabled = true
+	quiet.EnableLiveWaitValue = false
 	quiet.FanPotentialWeight = 0
 	quietEngine := NewEngine(rules, quiet)
 	quietAssessment := quietEngine.assess13(observation, tingHand, nil)

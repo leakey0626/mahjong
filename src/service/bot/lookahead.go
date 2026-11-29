@@ -172,7 +172,7 @@ func (s *decisionSession) bestDiscardValue(
 			continue
 		}
 		assessment := candidates[index].assessment
-		assessment.Ukeire = ukeireOf(remaining, melds, assessment, observation)
+		assessment.Ukeire = s.engine.ukeireOf(remaining, melds, assessment, observation)
 		score, _, _ := s.offenseValue(observation, remaining, melds, assessment)
 		if score > best {
 			best = score

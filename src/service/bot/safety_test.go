@@ -214,6 +214,45 @@ func TestMaxDangerIgnoresAfterKong(t *testing.T) {
 	}
 }
 
+func TestMaxDangerCountsPartialHandsAndRespectsInformedDingque(t *testing.T) {
+	hand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+		tilesOf(constant.SuitTiao, 5, 5, 3, 4),
+	)
+	winTile := tile(constant.SuitTiao, 5)
+	for _, test := range []struct {
+		name     string
+		hand     []entity.Tile
+		sampling string
+		wall     int
+		want     float64
+	}{
+		{name: "win and pong", hand: hand, sampling: "uniform", wall: 4, want: 4.4},
+		{name: "partial can still pong", hand: hand[1:], sampling: "conditioned", wall: 4, want: 0.4},
+		{name: "dingque blocks only the win", hand: hand, sampling: "informed", wall: 4, want: 0.4},
+		{name: "empty wall blocks pong", hand: hand, sampling: "informed", wall: 0, want: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observation := Observation{WallRemaining: test.wall}
+			observation.SeatDingqueSuit[1] = constant.SuitWan
+			observation.SeatHasDingque[1] = true
+			sampler := manualSampler(observation, nil, test.hand, nil)
+			sampler.config.Danger.Sampling = test.sampling
+			sampler.threat[1] = 0.4
+			sampler.valid[0] = false // The max model still considers partial samples.
+			for _, current := range []entity.Tile{winTile, tile(constant.SuitWan, 3), winTile} {
+				want := 0.0
+				if current == winTile {
+					want = test.want
+				}
+				if got := sampler.maxDanger(current); got != want {
+					t.Fatalf("danger(%v) = %v, want %v", current, got, want)
+				}
+			}
+		})
+	}
+}
+
 func readDangerFixture() (*safetySampler, entity.Tile) {
 	observation := safetyObservation()
 	hand := concatTiles(

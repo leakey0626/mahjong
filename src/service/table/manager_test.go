@@ -262,9 +262,12 @@ func TestManagerBotHandAndDisconnectClosesTable(t *testing.T) {
 		HandId: preHandId, ViewSeq: dealt.View.Seq, Tiles: exchangeTilesForTest(t, dealt.View.Hand.MyTiles),
 	})
 	requireNoError(t, err)
-	if swapped.View.Hand.Phase != constant.HandPhaseDingque {
-		t.Fatalf("expected dingque phase, got %d", swapped.View.Hand.Phase)
+	if !swapped.Accepted {
+		t.Fatal("expected exchange accepted")
 	}
+	waitUntil(t, 2*time.Second, "bots finish exchanging", func() bool {
+		return viewManager(t, manager, 100, tableId).Hand.Phase == constant.HandPhaseDingque
+	})
 
 	dingqueResult, err := submitManager(t, manager, 100, tableId, 5, &value.DingqueCommand{
 		HandId: preHandId,

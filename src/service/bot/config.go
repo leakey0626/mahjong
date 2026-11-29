@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"mahjong/src/domain/rule"
 )
@@ -14,6 +15,7 @@ type BudgetConfig struct {
 	SafetySamples   int  `json:"safety_samples"`
 	DingqueSamples  int  `json:"dingque_samples"`
 	KongSamples     int  `json:"kong_samples"`
+	ExchangeSamples int  `json:"exchange_samples,omitempty"`
 	TopCandidates   int  `json:"top_candidates"`
 	DingqueHorizon  int  `json:"dingque_horizon"`
 	DecisionLimitMS int  `json:"decision_limit_ms"`
@@ -52,6 +54,7 @@ type EndgameConfig struct {
 	Rollouts       int    `json:"rollouts"`
 	Candidates     int    `json:"candidates"`
 	SimulateClaims bool   `json:"simulate_claims,omitempty"`
+	ActionEV       bool   `json:"action_ev,omitempty"`
 }
 
 // KongConfig 控制杠后补牌、续行估值、杠后危险与抢杠风险。
@@ -63,9 +66,10 @@ type KongConfig struct {
 	TopCandidates          int  `json:"top_candidates"`
 }
 
-// ClaimConfig 控制鸣牌后的安全性重采样。
+// ClaimConfig 控制鸣牌估值及鸣牌后的安全性重采样。
 type ClaimConfig struct {
-	RebuildPostClaim bool `json:"rebuild_post_claim"`
+	RebuildPostClaim  bool    `json:"rebuild_post_claim"`
+	SkippedDrawWeight float64 `json:"skipped_draw_weight,omitempty"`
 }
 
 // LookaheadConfig 控制近似同分弃牌的一摸续行估值。
@@ -77,10 +81,11 @@ type LookaheadConfig struct {
 	TieRandomization bool    `json:"tie_randomization"`
 }
 
-// RaceConfig 控制已胡座位与剩余付款人数的估值缩放。
+// RaceConfig 控制剩余付款人数和牌局进度对出牌估值的影响。
 type RaceConfig struct {
-	Enabled    bool    `json:"enabled"`
-	PayerScale float64 `json:"payer_scale"`
+	Enabled              bool    `json:"enabled"`
+	PayerScale           float64 `json:"payer_scale"`
+	MeldPressureDiscount float64 `json:"meld_pressure_discount,omitempty"`
 }
 
 // Config 是机器人唯一的均衡策略参数；三只机器人共用同一份配置。
@@ -95,11 +100,14 @@ type Config struct {
 	EndgameRiskWeight float64 `json:"endgame_risk_weight"`
 	WallLowThreshold  int     `json:"wall_low_threshold"`
 
-	EnableClaims     bool `json:"enable_claims"`
-	EnableKongs      bool `json:"enable_kongs"`
-	EnablePreemption bool `json:"enable_preemption"`
-	EnableEndgameEV  bool `json:"enable_endgame_ev"`
-	EnableDingqueMC  bool `json:"enable_dingque_mc"`
+	EnableClaims         bool `json:"enable_claims"`
+	EnableKongs          bool `json:"enable_kongs"`
+	EnablePreemption     bool `json:"enable_preemption"`
+	EnableEndgameEV      bool `json:"enable_endgame_ev"`
+	EnableDingqueMC      bool `json:"enable_dingque_mc"`
+	EnableSmartExchange  bool `json:"enable_smart_exchange,omitempty"`
+	EnableShapeDingque   bool `json:"enable_shape_dingque,omitempty"`
+	EnablePatternTargets bool `json:"enable_pattern_targets,omitempty"`
 
 	ThreatMeldWeight    float64 `json:"threat_meld_weight"`
 	ThreatDiscardWeight float64 `json:"threat_discard_weight"`
@@ -108,54 +116,63 @@ type Config struct {
 	ThreatMultiplier    float64 `json:"threat_multiplier"`
 	ClaimTempoBonus     float64 `json:"claim_tempo_bonus"`
 
-	FanPotentialWeight     float64 `json:"fan_potential_weight"`
-	FanPotentialMaxShanten int     `json:"fan_potential_max_shanten"`
-	WaitFanMode            string  `json:"wait_fan_mode"`
-	WaitPayoutWeight       float64 `json:"wait_payout_weight"`
+	FanPotentialWeight      float64 `json:"fan_potential_weight"`
+	FanPotentialMaxShanten  int     `json:"fan_potential_max_shanten"`
+	WaitFanMode             string  `json:"wait_fan_mode"`
+	WaitPayoutWeight        float64 `json:"wait_payout_weight"`
+	EnableCorrectSevenPairs bool    `json:"enable_correct_seven_pairs,omitempty"`
+	EnableLiveWaitValue     bool    `json:"enable_live_wait_value,omitempty"`
 
 	Budget BudgetConfig `json:"budget"`
 	PIMC   PIMCConfig   `json:"pimc"`
 
-	Danger    DangerConfig    `json:"danger"`
-	Endgame   EndgameConfig   `json:"endgame"`
-	Kong      KongConfig      `json:"kong"`
-	Claim     ClaimConfig     `json:"claim"`
-	Lookahead LookaheadConfig `json:"lookahead"`
-	Race      RaceConfig      `json:"race"`
+	Danger    DangerConfig     `json:"danger"`
+	Endgame   EndgameConfig    `json:"endgame"`
+	Kong      KongConfig       `json:"kong"`
+	Claim     ClaimConfig      `json:"claim"`
+	Lookahead LookaheadConfig  `json:"lookahead"`
+	Race      RaceConfig       `json:"race"`
+	WinPolicy *WinPolicyConfig `json:"win_policy,omitempty"`
 }
 
-const defaultConfigVersion = "balanced-v3"
+const defaultConfigVersion = "balanced-v8"
 
 // DefaultConfig 返回当前生产使用的均衡参数。
 func DefaultConfig() Config {
 	return Config{
-		Version:             defaultConfigVersion,
-		DefenseWeight:       1.4,
-		FanWeight:           4.0,
-		ClaimMargin:         2.0,
-		KongRiskAverse:      1.0,
-		TenpaiBonus:         5,
-		EndgameRiskWeight:   1.0,
-		WallLowThreshold:    6,
-		EnableClaims:        true,
-		EnableKongs:         true,
-		EnablePreemption:    true,
-		EnableEndgameEV:     true,
-		EnableDingqueMC:     false,
-		ThreatMeldWeight:    0.06,
-		ThreatDiscardWeight: 0,
-		ThreatWallWeight:    0,
-		ThreatCap:           0.6,
-		ThreatMultiplier:    10,
-		ClaimTempoBonus:     0,
+		Version:              defaultConfigVersion,
+		DefenseWeight:        1.4,
+		FanWeight:            4,
+		ClaimMargin:          2.0,
+		KongRiskAverse:       1.0,
+		TenpaiBonus:          5,
+		EndgameRiskWeight:    1.0,
+		WallLowThreshold:     6,
+		EnableClaims:         true,
+		EnableKongs:          true,
+		EnablePreemption:     true,
+		EnableEndgameEV:      true,
+		EnableDingqueMC:      false,
+		EnableSmartExchange:  true,
+		EnableShapeDingque:   true,
+		ThreatMeldWeight:     0.06,
+		ThreatDiscardWeight:  0,
+		ThreatWallWeight:     0,
+		ThreatCap:            0.6,
+		ThreatMultiplier:     10,
+		ClaimTempoBonus:      0,
+		EnablePatternTargets: true,
 
-		FanPotentialWeight:     1,
-		FanPotentialMaxShanten: 2,
-		WaitFanMode:            "max",
-		WaitPayoutWeight:       0,
+		FanPotentialWeight:      4,
+		FanPotentialMaxShanten:  4,
+		WaitFanMode:             "max",
+		WaitPayoutWeight:        0,
+		EnableCorrectSevenPairs: true,
+		EnableLiveWaitValue:     true,
 
 		Budget: BudgetConfig{
 			SafetySamples:   16,
+			ExchangeSamples: 16,
 			DingqueSamples:  24,
 			KongSamples:     8,
 			TopCandidates:   8,
@@ -178,13 +195,16 @@ func DefaultConfig() Config {
 			KongRiskWeight:  1.2,
 		},
 		Endgame: EndgameConfig{
-			Mode:       "rollout",
+			Mode:       "dict",
 			Rollouts:   4,
 			Candidates: 2,
 		},
 		Kong: KongConfig{
 			FullContinuation: true,
 			TopCandidates:    4,
+		},
+		Claim: ClaimConfig{
+			SkippedDrawWeight: 0.75,
 		},
 		Lookahead: LookaheadConfig{
 			Enabled:       false,
@@ -193,7 +213,8 @@ func DefaultConfig() Config {
 			TopCandidates: 3,
 		},
 		Race: RaceConfig{
-			PayerScale: 1,
+			PayerScale:           1,
+			MeldPressureDiscount: 0.5,
 		},
 	}
 }
@@ -236,6 +257,9 @@ func (c *Config) Validate() error {
 	if c.ClaimTempoBonus < 0 {
 		return errors.New("claim tempo bonus must not be negative")
 	}
+	if weight := c.Claim.SkippedDrawWeight; weight < 0 || math.IsNaN(weight) || math.IsInf(weight, 0) {
+		return errors.New("skipped draw weight must be finite and nonnegative")
+	}
 	if c.FanPotentialWeight < 0 {
 		return errors.New("fan potential weight must not be negative")
 	}
@@ -254,6 +278,11 @@ func (c *Config) Validate() error {
 	if err := c.Endgame.validate(c.Budget); err != nil {
 		return err
 	}
+	if c.WinPolicy != nil {
+		if err := c.WinPolicy.validate(); err != nil {
+			return err
+		}
+	}
 	if c.Kong.TopCandidates <= 0 {
 		return errors.New("kong top candidates must be positive")
 	}
@@ -271,8 +300,14 @@ func (c *Config) Validate() error {
 	if c.Race.PayerScale < 0 || c.Race.PayerScale > 1 {
 		return errors.New("race payer scale out of range")
 	}
+	if !(c.Race.MeldPressureDiscount >= 0 && c.Race.MeldPressureDiscount <= 1) {
+		return errors.New("race meld pressure discount must be in [0,1]")
+	}
 	if c.Budget.SafetySamples <= 0 || c.Budget.DingqueSamples <= 0 || c.Budget.KongSamples <= 0 {
 		return errors.New("sample budgets must be positive")
+	}
+	if c.Budget.ExchangeSamples < 0 {
+		return errors.New("exchange sample budget must not be negative")
 	}
 	if c.Budget.TopCandidates <= 0 || c.Budget.TopCandidates > tileKindCount {
 		return errors.New("top candidates out of range")
@@ -304,7 +339,7 @@ func (d DangerConfig) validate() error {
 		return errors.New("unknown danger model")
 	}
 	switch d.Sampling {
-	case "", "uniform", "conditioned":
+	case "", "uniform", "conditioned", "informed":
 	default:
 		return errors.New("unknown danger sampling mode")
 	}
@@ -336,6 +371,9 @@ func (e EndgameConfig) validate(budget BudgetConfig) error {
 	default:
 		return errors.New("unknown endgame mode")
 	}
+	if e.ActionEV && e.Mode != "rollout" {
+		return errors.New("endgame action EV requires rollout mode")
+	}
 	if e.Mode == "rollout" {
 		if e.Rollouts <= 0 || e.Candidates <= 0 {
 			return errors.New("endgame rollout parameters must be positive")
@@ -358,12 +396,20 @@ func NewEngine(rules rule.Engine, config Config) *Engine {
 	if err := config.Validate(); err != nil {
 		config = DefaultConfig()
 	}
-	return &Engine{rules: rules, config: config}
+	return &Engine{rules: rules, config: config.clone()}
 }
 
 // Config 返回引擎使用的参数副本。
 func (e *Engine) Config() Config {
-	return e.config
+	return e.config.clone()
+}
+
+func (c Config) clone() Config {
+	if c.WinPolicy != nil {
+		policy := *c.WinPolicy
+		c.WinPolicy = &policy
+	}
+	return c
 }
 
 // Fingerprint 返回配置内容的稳定哈希，用于基准报告与缓存键。

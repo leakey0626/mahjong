@@ -8,6 +8,7 @@ import (
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/rule"
+	"mahjong/src/domain/value"
 )
 
 func pimcObservation() Observation {
@@ -152,7 +153,8 @@ func TestPIMCWinPayments(t *testing.T) {
 
 	selfDrawHand := append([]entity.Tile{}, observation.OwnTiles...)
 	selfDrawTile := tile(constant.SuitTiao, 5)
-	state.applyWin(0, selfDrawHand, selfDrawTile, true, -1, false)
+	selfDraw := value.WinInput{Tile: selfDrawTile, SelfDraw: true, FromSeat: -1}
+	state.recordWin(0, selfDrawHand, selfDraw)
 	if !state.won[0] {
 		t.Fatal("self draw win did not mark seat won")
 	}
@@ -165,7 +167,7 @@ func TestPIMCWinPayments(t *testing.T) {
 	state.hasDingque[1] = true
 	state.hands[1] = tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	state.hands[1] = append(state.hands[1], tilesOf(constant.SuitTiao, 1, 2, 3, 5)...)
-	state.applyWin(1, append(append([]entity.Tile{}, state.hands[1]...), selfDrawTile), selfDrawTile, true, -1, false)
+	state.recordWin(1, addTile(state.hands[1], selfDrawTile), selfDraw)
 	if state.value >= 0 {
 		t.Fatalf("opponent self draw value = %v, want negative", state.value)
 	}
@@ -176,7 +178,7 @@ func TestPIMCWinPayments(t *testing.T) {
 	state.hands[1] = tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	state.hands[1] = append(state.hands[1], tilesOf(constant.SuitTiao, 1, 2, 3, 5)...)
 	before := state.value
-	state.applyWin(1, state.hands[1], selfDrawTile, false, observation.Seat, false)
+	state.recordWin(1, state.hands[1], value.WinInput{Tile: selfDrawTile, FromSeat: observation.Seat})
 	if state.value >= before {
 		t.Fatalf("opponent discard win value = %v, want below %v", state.value, before)
 	}

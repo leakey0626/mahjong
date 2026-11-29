@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"mahjong/src/constant"
@@ -78,6 +79,51 @@ func TestDecideAlwaysTakesHu(t *testing.T) {
 	}
 	if decision.ClaimKind != constant.ClaimKindHu {
 		t.Fatalf("claim decision = %+v, want hu", decision)
+	}
+}
+
+func TestPongValueCreditsOnlySkippedActiveDraws(t *testing.T) {
+	hand := concatTiles(
+		tilesOf(constant.SuitWan, 2, 3, 4, 3, 4, 5),
+		tilesOf(constant.SuitTiao, 5, 5, 5, 1, 2, 4, 7, 9),
+	)
+	config := DefaultConfig()
+	config.DefenseWeight = 0
+	config.EnableEndgameEV = false
+	config.ClaimTempoBonus = 1
+	config.Claim.SkippedDrawWeight = 0
+	baseline := NewEngine(nil, config)
+	config.Claim.SkippedDrawWeight = 2
+	weighted := NewEngine(nil, config)
+	for _, test := range []struct {
+		name     string
+		fromSeat int
+		wall     int
+		won      [constant.SeatCount]bool
+		want     float64
+	}{
+		{name: "next active seat", fromSeat: 3, wall: 20},
+		{name: "one skipped draw", fromSeat: 2, wall: 20, want: 2},
+		{name: "two skipped draws", fromSeat: 1, wall: 20, want: 4},
+		{name: "winner needs no draw", fromSeat: 1, wall: 20, won: [constant.SeatCount]bool{false, false, true, false}, want: 2},
+		{name: "last draw", fromSeat: 1, wall: 1, want: 2},
+		{name: "empty wall", fromSeat: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observation := claimObservation(0, hand, constant.ClaimKindPong, tile(constant.SuitTiao, 5))
+			observation.CurrentClaimWindow.FromSeat = test.fromSeat
+			observation.WallRemaining = test.wall
+			observation.Won = test.won
+			option := observation.CurrentClaimWindow.MyOptions[0]
+			option.FromSeat = test.fromSeat
+			session := decisionSession{engine: baseline, observation: observation, ctx: context.Background()}
+			base, baseOK := session.pongValue(option)
+			session.engine = weighted
+			got, ok := session.pongValue(option)
+			if !baseOK || !ok || math.Abs(got-base-test.want) > 1e-9 {
+				t.Fatalf("pong value change = %v, want %v (valid: %t/%t)", got-base, test.want, baseOK, ok)
+			}
+		})
 	}
 }
 

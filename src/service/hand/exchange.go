@@ -55,25 +55,9 @@ func (s *StartService) AutoExchange(table *entity.Table, seat int, forced bool, 
 		return status_code.SeatNotFound.ToError("seat not in hand")
 	}
 
-	var chosen constant.Suit
-	chosenCount := len(player.Tiles) + 1
-	for suit := constant.SuitWan; suit <= constant.SuitTong; suit++ {
-		count := entity.CountSuit(player.Tiles, suit)
-		if count >= constant.ExchangeTileCount && count < chosenCount {
-			chosen, chosenCount = suit, count
-		}
-	}
-	if !chosen.Valid() {
+	tiles := entity.SmallestSuitExchange(player.Tiles)
+	if len(tiles) == 0 {
 		return status_code.InternalError.ToError("no eligible exchange tiles")
-	}
-	tiles := make([]entity.Tile, 0, constant.ExchangeTileCount)
-	for _, tile := range player.Tiles {
-		if tile.Suit == chosen {
-			tiles = append(tiles, tile)
-			if len(tiles) == constant.ExchangeTileCount {
-				break
-			}
-		}
 	}
 	return s.Exchange(table, seat, tiles, forced, now, emit)
 }
@@ -93,7 +77,7 @@ func removeExchangeTiles(hand, selected []entity.Tile) ([]entity.Tile, bool) {
 func (s *StartService) completeExchange(table *entity.Table, now int64, emit Emitter) {
 	current := table.Hand
 	for seat, player := range current.Players {
-		recipient := current.PlayerAt(exchangeRecipient(seat, current.ExchangeDirection))
+		recipient := current.PlayerAt(current.ExchangeDirection.Recipient(seat))
 		recipient.ReceivedTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
 	}
 	for _, player := range current.Players {
@@ -112,15 +96,4 @@ func (s *StartService) completeExchange(table *entity.Table, now int64, emit Emi
 	emit.Emit(constant.EventKindExchangeCompleted, &value.ExchangeCompletedEvent{
 		HandId: current.Id, Direction: current.ExchangeDirection, DingqueDeadline: current.DingqueDeadline,
 	})
-}
-
-func exchangeRecipient(seat int, direction constant.ExchangeDirection) int {
-	offset := 2
-	switch direction {
-	case constant.ExchangeNext:
-		offset = 1
-	case constant.ExchangePrevious:
-		offset = constant.SeatCount - 1
-	}
-	return (seat + offset) % constant.SeatCount
 }

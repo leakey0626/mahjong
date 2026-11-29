@@ -46,6 +46,21 @@ const (
 	ExchangeTileCount                   = 3
 )
 
+// Recipient 返回指定座位送牌的对象，无效座位返回 -1。
+func (direction ExchangeDirection) Recipient(seat int) int {
+	if seat < 0 || seat >= SeatCount {
+		return -1
+	}
+	switch direction {
+	case ExchangeNext:
+		return (seat + 1) % SeatCount
+	case ExchangePrevious:
+		return (seat + SeatCount - 1) % SeatCount
+	default:
+		return (seat + 2) % SeatCount
+	}
+}
+
 // HandEndReason 是一手牌结束的原因。
 type HandEndReason int64
 

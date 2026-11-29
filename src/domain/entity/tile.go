@@ -47,3 +47,28 @@ func CountSuit(tiles []Tile, suit constant.Suit) int {
 	}
 	return count
 }
+
+// SmallestSuitExchange 依手牌顺序选取张数最少的合格花色中的前三张。
+func SmallestSuitExchange(tiles []Tile) []Tile {
+	var chosen constant.Suit
+	chosenCount := len(tiles) + 1
+	for suit := constant.SuitWan; suit <= constant.SuitTong; suit++ {
+		count := CountSuit(tiles, suit)
+		if count >= constant.ExchangeTileCount && count < chosenCount {
+			chosen, chosenCount = suit, count
+		}
+	}
+	if !chosen.Valid() {
+		return nil
+	}
+	selected := make([]Tile, 0, constant.ExchangeTileCount)
+	for _, tile := range tiles {
+		if tile.Suit == chosen {
+			selected = append(selected, tile)
+			if len(selected) == constant.ExchangeTileCount {
+				return selected
+			}
+		}
+	}
+	return nil
+}

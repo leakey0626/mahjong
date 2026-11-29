@@ -13,19 +13,26 @@ import (
 
 type sampleReady [constant.SeatCount][tileKindCount]bool
 
+type sampledHolding struct {
+	counts      [tileKindCount]int
+	winEligible bool
+}
+
 type safetySampler struct {
-	observation Observation
-	config      Config
-	rules       rule.Engine
-	active      []int
-	threat      [constant.SeatCount]float64
-	sets        [][constant.SeatCount][]entity.Tile
-	valid       []bool
-	discarded   [constant.SeatCount][tileKindCount]int
-	meldSuits   [constant.SeatCount][constant.SuitCount + 1]int
-	suitDiscard [constant.SeatCount][constant.SuitCount + 1]int
-	ready       []sampleReady
-	readyBuilt  bool
+	observation  Observation
+	config       Config
+	rules        rule.Engine
+	active       []int
+	threat       [constant.SeatCount]float64
+	sets         [][constant.SeatCount][]entity.Tile
+	valid        []bool
+	discarded    [constant.SeatCount][tileKindCount]int
+	meldSuits    [constant.SeatCount][constant.SuitCount + 1]int
+	suitDiscard  [constant.SeatCount][constant.SuitCount + 1]int
+	discardCount [constant.SeatCount]int
+	ready        []sampleReady
+	readyBuilt   bool
+	holdings     [][constant.SeatCount]sampledHolding
 }
 
 func newSafetySampler(ctx context.Context, observation Observation, config Config, salt string) *safetySampler {
@@ -40,6 +47,7 @@ func newSafetySamplerWithRules(
 	salt string,
 ) *safetySampler {
 	sampler := &safetySampler{observation: observation, config: config, rules: rules}
+	informed := dangerSampling(config) == "informed"
 	progress := 1 - float64(observation.WallRemaining)/float64(constant.WallSize)
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		if seat == observation.Seat || observation.Won[seat] {
@@ -54,10 +62,12 @@ func newSafetySamplerWithRules(
 			prior = config.ThreatCap
 		}
 		sampler.threat[seat] = prior
-		for _, tile := range observation.Discards[seat] {
-			if tile.Valid() {
-				sampler.discarded[seat][kindIndex(tile)]++
-				sampler.suitDiscard[seat][tile.Suit]++
+		if !informed || len(observation.DiscardHistory) == 0 {
+			for _, tile := range observation.Discards[seat] {
+				sampler.recordDiscard(seat, tile)
+			}
+			if !informed {
+				sampler.discardCount[seat] = len(observation.Discards[seat])
 			}
 		}
 		for _, meld := range observation.Melds[seat] {
@@ -65,6 +75,15 @@ func newSafetySamplerWithRules(
 				if tile.Valid() {
 					sampler.meldSuits[seat][tile.Suit]++
 				}
+			}
+		}
+	}
+	if informed {
+		for _, discard := range observation.DiscardHistory {
+			seat := discard.Seat
+			if seat >= 0 && seat < constant.SeatCount &&
+				(!observation.SeatHasDingque[seat] || discard.Tile.Suit != observation.SeatDingqueSuit[seat]) {
+				sampler.recordDiscard(seat, discard.Tile)
 			}
 		}
 	}
@@ -76,6 +95,10 @@ func newSafetySamplerWithRules(
 	samples := config.Budget.SafetySamples
 	sampler.sets = make([][constant.SeatCount][]entity.Tile, 0, samples)
 	sampler.valid = make([]bool, 0, samples)
+	if informed {
+		sampler.sampleInformed(ctx, rng, pool)
+		return sampler
+	}
 	conditioned := dangerSampling(config) == "conditioned"
 	for sample := 0; sample < samples; sample++ {
 		if ctx.Err() != nil {
@@ -114,6 +137,14 @@ func newSafetySamplerWithRules(
 		sampler.valid = append(sampler.valid, valid)
 	}
 	return sampler
+}
+
+func (s *safetySampler) recordDiscard(seat int, tile entity.Tile) {
+	if tile.Valid() {
+		s.discarded[seat][kindIndex(tile)]++
+		s.suitDiscard[seat][tile.Suit]++
+		s.discardCount[seat]++
+	}
 }
 
 func (s *safetySampler) conditionedHand(rng *rand.Rand, local *[]entity.Tile, seat, size int) []entity.Tile {
@@ -171,7 +202,7 @@ func (s *safetySampler) sampleWeight(seat int, tile entity.Tile) float64 {
 	if s.discarded[seat][kind] > 0 {
 		weight *= 1 - danger.DiscardSameKindPenalty
 	}
-	if discards := len(s.observation.Discards[seat]); discards > 0 {
+	if discards := s.discardCount[seat]; discards > 0 {
 		share := float64(s.suitDiscard[seat][tile.Suit]) / float64(discards)
 		weight *= 1 - danger.DiscardSuitPenalty*share
 	}
@@ -229,10 +260,13 @@ func (s *safetySampler) opponentReady(seat int, hand []entity.Tile, tile entity.
 	if !tile.Valid() || len(hand) == 0 {
 		return false
 	}
-	if s.observation.SeatHasDingque[seat] && s.observation.SeatDingqueSuit[seat] == tile.Suit {
-		return false
-	}
 	melds := s.observation.Melds[seat]
+	if s.observation.SeatHasDingque[seat] {
+		dingque := s.observation.SeatDingqueSuit[seat]
+		if dingque == tile.Suit || (dangerSampling(s.config) == "informed" && hasDingqueTiles(dingque, hand, melds)) {
+			return false
+		}
+	}
 	concealed := append(append([]entity.Tile{}, hand...), tile)
 	return canWinShape(concealed, len(melds))
 }
@@ -252,6 +286,8 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 	if !tile.Valid() || len(s.sets) == 0 {
 		return 0
 	}
+	s.ensureHoldings()
+	kind := kindIndex(tile)
 	var (
 		bestWinRate float64
 		bestThreat  float64
@@ -266,12 +302,18 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 		wins := 0
 		holdsPair := 0
 		holdsTriplet := 0
-		for _, set := range s.sets {
-			hand := set[seat]
-			if s.opponentReady(seat, hand, tile) {
-				wins++
+		meldCount := len(s.observation.Melds[seat])
+		winningSize := sevenPairsTileCount - 3*meldCount
+		for sample := range s.holdings {
+			hand := &s.holdings[sample][seat]
+			held := hand.counts[kind]
+			if hand.winEligible {
+				hand.counts[kind]++
+				if canWinCounts(&hand.counts, winningSize, meldCount) {
+					wins++
+				}
+				hand.counts[kind]--
 			}
-			held := tileCount(hand, tile)
 			if held >= 2 {
 				holdsPair++
 			}
@@ -293,9 +335,11 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 		}
 	}
 	value := bestWinRate * bestThreat * s.config.ThreatMultiplier
-	value += pongRisk*s.config.Danger.PongRiskWeight + kongRisk*s.config.Danger.KongRiskWeight
+	if dangerSampling(s.config) != "informed" || s.observation.WallRemaining > 0 {
+		value += pongRisk*s.config.Danger.PongRiskWeight + kongRisk*s.config.Danger.KongRiskWeight
+	}
 	for _, seat := range s.active {
-		if s.discarded[seat][kindIndex(tile)] > 0 {
+		if s.discarded[seat][kind] > 0 {
 			value *= 0.85
 			break
 		}
@@ -310,6 +354,28 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 		}
 	}
 	return s.applyReadMultipliers(value, bestSeat, tile)
+}
+
+func (s *safetySampler) ensureHoldings() {
+	if s.holdings != nil {
+		return
+	}
+	s.holdings = make([][constant.SeatCount]sampledHolding, len(s.sets))
+	informed := dangerSampling(s.config) == "informed"
+	for _, seat := range s.active {
+		melds := s.observation.Melds[seat]
+		dingque := s.observation.SeatDingqueSuit[seat]
+		checkDingque := informed && s.observation.SeatHasDingque[seat]
+		handSize := constant.HandSize - 3*len(melds)
+		for sample := range s.sets {
+			hand := s.sets[sample][seat]
+			winEligible := len(hand) > 0 && len(hand) == handSize
+			if winEligible && checkDingque {
+				winEligible = !hasDingqueTiles(dingque, hand, melds)
+			}
+			s.holdings[sample][seat] = sampledHolding{counts: countKinds(hand), winEligible: winEligible}
+		}
+	}
 }
 
 func (s *safetySampler) sujiSafe(seat int, tile entity.Tile) bool {
@@ -439,6 +505,9 @@ func (s *safetySampler) claimRisks(tile entity.Tile) (float64, float64) {
 	if !tile.Valid() || len(s.sets) == 0 {
 		return 0, 0
 	}
+	if dangerSampling(s.config) == "informed" && s.observation.WallRemaining == 0 {
+		return 0, 0
+	}
 	var pongRisk, kongRisk float64
 	for _, seat := range s.active {
 		if s.observation.SeatHasDingque[seat] && s.observation.SeatDingqueSuit[seat] == tile.Suit {
@@ -515,9 +584,13 @@ func (s *safetySampler) preemptProbability(tile entity.Tile) float64 {
 		return 0
 	}
 	preempted := 0
+	fromSeat := -1
+	if dangerSampling(s.config) == "informed" && s.observation.CurrentClaimWindow != nil {
+		fromSeat = s.observation.CurrentClaimWindow.FromSeat
+	}
 	for _, set := range s.sets {
 		for _, seat := range s.active {
-			if s.opponentReady(seat, set[seat], tile) {
+			if seat != fromSeat && s.opponentReady(seat, set[seat], tile) {
 				preempted++
 				break
 			}

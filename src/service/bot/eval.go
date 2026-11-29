@@ -1,6 +1,8 @@
 package bot
 
 import (
+	"math"
+
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/rule"
@@ -95,7 +97,7 @@ func remainingCounts(observation Observation) [tileKindCount]int {
 
 func (e *Engine) assessLight(observation Observation, tiles []entity.Tile, melds []entity.Meld) handAssessment {
 	assessment := handAssessment{
-		Shanten: shantenOf(tiles, len(melds)),
+		Shanten: e.shanten(tiles, len(melds)),
 		Pig:     observation.OwnHasDingque && hasDingqueTiles(observation.OwnDingqueSuit, tiles, melds),
 	}
 	assessment.Waits = waitsFor(observation, tiles, melds)
@@ -105,31 +107,39 @@ func (e *Engine) assessLight(observation Observation, tiles []entity.Tile, melds
 
 func (e *Engine) assess13(observation Observation, tiles []entity.Tile, melds []entity.Meld) handAssessment {
 	assessment := e.assessLight(observation, tiles, melds)
-	assessment.Ukeire = ukeireOf(tiles, melds, assessment, observation)
+	assessment.Ukeire = e.ukeireOf(tiles, melds, assessment, observation)
 	return assessment
 }
 
 func shantenOf(tiles []entity.Tile, meldCount int) int {
+	return shantenWithSevenPairs(countKinds(tiles), meldCount, false)
+}
+
+func (e *Engine) shanten(tiles []entity.Tile, meldCount int) int {
+	return shantenWithSevenPairs(countKinds(tiles), meldCount, e.config.EnableCorrectSevenPairs)
+}
+
+func shantenWithSevenPairs(counts [tileKindCount]int, meldCount int, correctSevenPairs bool) int {
 	if meldCount < 0 || meldCount > meldLimit {
 		return 8
 	}
-	standard := standardShanten(countKinds(tiles), meldCount)
+	standard := standardShanten(counts, meldCount)
 	if meldCount == 0 {
-		if pairs := sevenPairsShanten(countKinds(tiles)); pairs < standard {
+		if pairs := sevenPairsShanten(counts, correctSevenPairs); pairs < standard {
 			standard = pairs
 		}
 	}
 	return standard
 }
 
-func standardShanten(counts [tileKindCount]int, meldCount int) int {
+func standardShantenRecursive(counts [tileKindCount]int, meldCount int) int {
 	maxGroups := meldLimit - meldCount
 	if maxGroups < 0 {
 		maxGroups = 0
 	}
 	best := 8 - 2*meldCount
-	var walk func(counts *[tileKindCount]int, sets int, partials int, pair bool)
-	walk = func(counts *[tileKindCount]int, sets int, partials int, pair bool) {
+	var walk func(start, sets, partials int, pair bool)
+	walk = func(start, sets, partials int, pair bool) {
 		if sets+partials > maxGroups {
 			return
 		}
@@ -141,7 +151,7 @@ func standardShanten(counts [tileKindCount]int, meldCount int) int {
 			best = value
 		}
 		kind := -1
-		for index := 0; index < tileKindCount; index++ {
+		for index := start; index < tileKindCount; index++ {
 			if counts[index] > 0 {
 				kind = index
 				break
@@ -152,7 +162,7 @@ func standardShanten(counts [tileKindCount]int, meldCount int) int {
 		}
 		if counts[kind] >= 3 {
 			counts[kind] -= 3
-			walk(counts, sets+1, partials, pair)
+			walk(kind, sets+1, partials, pair)
 			counts[kind] += 3
 		}
 		rank := kind % 9
@@ -160,7 +170,7 @@ func standardShanten(counts [tileKindCount]int, meldCount int) int {
 			counts[kind]--
 			counts[kind+1]--
 			counts[kind+2]--
-			walk(counts, sets+1, partials, pair)
+			walk(kind, sets+1, partials, pair)
 			counts[kind]++
 			counts[kind+1]++
 			counts[kind+2]++
@@ -168,12 +178,12 @@ func standardShanten(counts [tileKindCount]int, meldCount int) int {
 		if counts[kind] >= 2 {
 			if !pair {
 				counts[kind] -= 2
-				walk(counts, sets, partials, true)
+				walk(kind, sets, partials, true)
 				counts[kind] += 2
 			}
 			if sets+partials < maxGroups {
 				counts[kind] -= 2
-				walk(counts, sets, partials+1, pair)
+				walk(kind, sets, partials+1, pair)
 				counts[kind] += 2
 			}
 		}
@@ -181,37 +191,31 @@ func standardShanten(counts [tileKindCount]int, meldCount int) int {
 			if rank <= 7 && counts[kind+1] > 0 {
 				counts[kind]--
 				counts[kind+1]--
-				walk(counts, sets, partials+1, pair)
+				walk(kind, sets, partials+1, pair)
 				counts[kind]++
 				counts[kind+1]++
 			}
 			if rank <= 6 && counts[kind+2] > 0 {
 				counts[kind]--
 				counts[kind+2]--
-				walk(counts, sets, partials+1, pair)
+				walk(kind, sets, partials+1, pair)
 				counts[kind]++
 				counts[kind+2]++
 			}
 		}
 		counts[kind]--
-		walk(counts, sets, partials, pair)
+		walk(kind, sets, partials, pair)
 		counts[kind]++
 	}
-	walk(&counts, 0, 0, false)
+	walk(0, 0, 0, false)
 	return best
 }
 
-func sevenPairsShanten(counts [tileKindCount]int) int {
-	pairs := 0
-	unique := 0
-	total := 0
-	for kind := 0; kind < tileKindCount; kind++ {
-		if counts[kind] == 0 {
-			continue
-		}
-		unique++
-		total += counts[kind]
-		pairs += counts[kind] / 2
+func sevenPairsShanten(counts [tileKindCount]int, correct bool) int {
+	pairs, unique, total := sevenPairsProgress(&counts)
+	if correct {
+		// 四川七对允许四张同牌组成两对。
+		return sevenPairsNeededPairs - 1 - pairs
 	}
 	if total == 0 {
 		return 8
@@ -221,6 +225,18 @@ func sevenPairsShanten(counts [tileKindCount]int) int {
 		shanten += missing
 	}
 	return shanten
+}
+
+func sevenPairsProgress(counts *[tileKindCount]int) (pairs, unique, total int) {
+	for _, copies := range counts {
+		if copies == 0 {
+			continue
+		}
+		unique++
+		total += copies
+		pairs += copies / 2
+	}
+	return pairs, unique, total
 }
 
 func waitsFor(observation Observation, tiles []entity.Tile, melds []entity.Meld) []entity.Tile {
@@ -234,24 +250,22 @@ func waitsFor(observation Observation, tiles []entity.Tile, melds []entity.Meld)
 	if len(tiles) != constant.HandSize-3*meldsUsed {
 		return nil
 	}
-	used := countKinds(tiles)
+	counts := countKinds(tiles)
 	meldUsed := meldCounts(melds)
-	for kind := 0; kind < tileKindCount; kind++ {
-		used[kind] += meldUsed[kind]
-	}
 	waits := make([]entity.Tile, 0, 9)
 	for kind := 0; kind < tileKindCount; kind++ {
-		if used[kind] >= constant.CopiesPerTile {
+		if counts[kind]+meldUsed[kind] >= constant.CopiesPerTile {
 			continue
 		}
 		candidate := kindTile(kind)
 		if observation.OwnHasDingque && candidate.Suit == observation.OwnDingqueSuit {
 			continue
 		}
-		concealed := append(append([]entity.Tile{}, tiles...), candidate)
-		if canWinShape(concealed, meldsUsed) {
+		counts[kind]++
+		if canWinCounts(&counts, len(tiles)+1, meldsUsed) {
 			waits = append(waits, candidate)
 		}
+		counts[kind]--
 	}
 	return waits
 }
@@ -261,13 +275,17 @@ func canWinShape(concealed []entity.Tile, meldCount int) bool {
 		return false
 	}
 	counts := countKinds(concealed)
-	if canStandardShape(&counts, 0, 0, meldLimit-meldCount) {
+	return canWinCounts(&counts, len(concealed), meldCount)
+}
+
+func canWinCounts(counts *[tileKindCount]int, tileCount, meldCount int) bool {
+	if canStandardShape(counts, 0, 0, meldLimit-meldCount) {
 		return true
 	}
 	if meldCount > 0 {
 		return false
 	}
-	_, sevenPairs := sevenPairsShape(counts, len(concealed))
+	_, sevenPairs := sevenPairsShape(*counts, tileCount)
 	return sevenPairs
 }
 
@@ -330,12 +348,12 @@ func sevenPairsShape(counts [tileKindCount]int, tileCount int) (int, bool) {
 	return roots, true
 }
 
-func ukeireOf(tiles []entity.Tile, melds []entity.Meld, assessment handAssessment, observation Observation) int {
+func (e *Engine) ukeireOf(tiles []entity.Tile, melds []entity.Meld, assessment handAssessment, observation Observation) int {
 	if len(tiles) != constant.HandSize-3*len(melds) {
 		return 0
 	}
 	remaining := remainingCounts(observation)
-	if assessment.Shanten <= 0 {
+	if assessment.Shanten <= 0 || (e.config.EnableCorrectSevenPairs && assessment.Ting) {
 		total := 0
 		for _, tile := range assessment.Waits {
 			total += remaining[kindIndex(tile)]
@@ -344,17 +362,54 @@ func ukeireOf(tiles []entity.Tile, melds []entity.Meld, assessment handAssessmen
 	}
 	base := assessment.Shanten
 	total := 0
+	counts := countKinds(tiles)
+	codes, validCodes := shantenSuitCodes(&counts)
+	profiles := shantenSuitProfiles(codes)
+	meldCount := len(melds)
+	maxGroups := meldLimit - meldCount
+	var pairDistance, missingKinds int
+	if meldCount == 0 {
+		pairs, unique, _ := sevenPairsProgress(&counts)
+		if !e.config.EnableCorrectSevenPairs {
+			missingKinds = max(0, sevenPairsNeededPairs-unique)
+		}
+		pairDistance = sevenPairsNeededPairs - 1 - pairs + missingKinds
+	}
 	for kind := 0; kind < tileKindCount; kind++ {
-		if remaining[kind] == 0 {
+		copiesLeft := remaining[kind]
+		if copiesLeft == 0 {
 			continue
 		}
 		candidate := kindTile(kind)
 		if observation.OwnHasDingque && candidate.Suit == observation.OwnDingqueSuit {
 			continue
 		}
-		next := append(append([]entity.Tile{}, tiles...), candidate)
-		if shantenOf(next, len(melds)) < base {
-			total += remaining[kind]
+		copies := counts[kind]
+		if meldCount == 0 {
+			afterDraw := pairDistance - copies%2
+			if copies == 0 && missingKinds > 0 {
+				afterDraw--
+			}
+			if afterDraw < base {
+				total += copiesLeft
+				continue
+			}
+		}
+
+		var standard int
+		if validCodes && copies < constant.CopiesPerTile {
+			// A draw changes only the profile of the suit it belongs to.
+			suit, rank := kind/suitRankCount, kind%suitRankCount
+			updated := profiles
+			updated[suit] = cachedSuitShanten(codes[suit] + suitRankPlaces[rank])
+			standard = shantenFromProfiles(updated, maxGroups)
+		} else {
+			counts[kind]++
+			standard = standardShantenRecursive(counts, meldCount)
+			counts[kind]--
+		}
+		if standard < base {
+			total += copiesLeft
 		}
 	}
 	return total
@@ -445,7 +500,69 @@ func (e *Engine) waitValue(
 	return fanSum / weightSum, multiplierSum / weightSum, bestFan, bestMultiplier
 }
 
-func fanPotential(
+// liveWaitValue estimates near-term wins and the separate settlement value of staying tenpai.
+func (e *Engine) liveWaitValue(
+	observation Observation,
+	tiles []entity.Tile,
+	melds []entity.Meld,
+	waits []entity.Tile,
+) (float64, int64, int64) {
+	if len(waits) == 0 {
+		return 0, 0, 0
+	}
+	active := constant.SeatCount - 1 - countWonOpponents(observation)
+	if active <= 0 {
+		return 0, 0, 0
+	}
+	remaining := remainingCounts(observation)
+	unseen := 0
+	for _, copies := range remaining {
+		unseen += copies
+	}
+	draws := float64(min(observation.WallRemaining, 16))
+	ownDraws := draws / float64(active+1)
+	otherDraws := draws - ownDraws
+	var arrivalRate, winValue float64
+	var bestFan, bestMultiplier int64
+	for _, wait := range waits {
+		fan := heuristicFan(tiles, melds)
+		multiplier := rule.FanMultiplier(fan)
+		if win := evaluateSyntheticWin(e.rules, observation, tiles, melds, wait, false); win != nil {
+			fan, multiplier = win.FanTotal, win.Multiplier
+		}
+		if fan > bestFan {
+			bestFan, bestMultiplier = fan, multiplier
+		}
+		copies := remaining[kindIndex(wait)]
+		if copies == 0 {
+			continue
+		}
+		// A tile drawn into a rival's dingque suit is more likely to get discarded.
+		release := 0.25
+		for seat := range observation.SeatDingqueSuit {
+			if seat != observation.Seat && !observation.Won[seat] &&
+				observation.SeatHasDingque[seat] && observation.SeatDingqueSuit[seat] == wait.Suit {
+				release += 0.5 / float64(active)
+			}
+		}
+		rate := float64(copies) / float64(unseen)
+		selfDrawRate := ownDraws * rate
+		discardRate := otherDraws * release * rate
+		arrivalRate += selfDrawRate + discardRate
+		winValue += selfDrawRate*float64(rule.FanMultiplier(fan+1))*float64(active) +
+			discardRate*float64(multiplier)
+	}
+	if arrivalRate > 0 {
+		winValue *= -math.Expm1(-arrivalRate) / arrivalRate
+	}
+	// Only a wall exhaust can pay for a wait that never reaches the hand.
+	exhaustion := max(0, 1-float64(observation.WallRemaining)/18)
+	checkValue := 0.5 * exhaustion * math.Exp(-arrivalRate) * float64(bestMultiplier)
+	score := e.config.FanWeight * math.Log2(1+winValue+checkValue)
+	return score, bestFan, bestMultiplier
+}
+
+func (e *Engine) fanPotential(
 	observation Observation,
 	tiles []entity.Tile,
 	melds []entity.Meld,
@@ -468,7 +585,7 @@ func fanPotential(
 	}
 	if len(melds) == 0 {
 		counts := countKinds(filtered)
-		if sevenPairsShanten(counts) <= standardShanten(counts, 0) {
+		if sevenPairsShanten(counts, e.config.EnableCorrectSevenPairs) <= standardShanten(counts, 0) {
 			potential += 2
 		}
 	}

@@ -324,3 +324,21 @@ func TestPostDrawOffenseGatesOffMatchesLegacy(t *testing.T) {
 		t.Fatalf("post draw offense = %v, want legacy %v", got, best)
 	}
 }
+
+func TestReplacementDrawIsRemovedFromLiveStock(t *testing.T) {
+	kong := tile(constant.SuitWan, 5)
+	drawn := tile(constant.SuitTiao, 8)
+	observation := Observation{Seat: 0, WallRemaining: 1, OwnTiles: []entity.Tile{kong, kong, kong}}
+	observation.Discards[1] = []entity.Tile{kong}
+	observation.Discards[2] = []entity.Tile{drawn, drawn, drawn}
+	observation.CurrentClaimWindow = &ObservedClaimWindow{FromSeat: 1, Tile: kong}
+	meld := entity.Meld{Kind: constant.MeldKindKongExposed, Tiles: []entity.Tile{kong, kong, kong, kong}}
+	post := projectReplacementDraw(observation, []entity.Tile{drawn}, []entity.Meld{meld}, drawn)
+	counts := visibleCounts(post)
+	if post.WallRemaining != 0 || counts[kindIndex(drawn)] != 4 || counts[kindIndex(kong)] != 4 {
+		t.Fatalf("replacement wall=%d, counts=%v", post.WallRemaining, counts)
+	}
+	if len(observation.Discards[1]) != 1 {
+		t.Fatal("replacement projection mutated the original river")
+	}
+}

@@ -3,9 +3,11 @@ package arena_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"mahjong/src/constant"
+	"mahjong/src/domain/entity"
 	"mahjong/src/domain/rule"
 	"mahjong/src/service/bot"
 	"mahjong/src/service/bot/arena"
@@ -66,6 +68,118 @@ func TestArenaDeterministic(t *testing.T) {
 				first.Seats[seat].Score, second.Seats[seat].Score)
 		}
 	}
+}
+
+func TestArenaPhysicalAndLegacyOpenings(t *testing.T) {
+	run := func(opening arena.OpeningMode, reverse bool) (*arena.GameResult, [constant.SeatCount]*openingRecorder) {
+		t.Helper()
+		var recorders [constant.SeatCount]*openingRecorder
+		var deciders [constant.SeatCount]bot.Decider
+		for seat := range recorders {
+			recorders[seat] = &openingRecorder{reverse: reverse}
+			deciders[seat] = recorders[seat]
+		}
+		result, err := arena.RunGame(arena.GameConfig{Seed: 2024, Opening: opening, Deterministic: true}, nil, deciders)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Faults) > 0 {
+			t.Fatalf("%s opening faults: %v", opening, result.Faults)
+		}
+		return result, recorders
+	}
+
+	physical, first := run("", false)
+	replay, alternate := run(arena.OpeningPhysical, true)
+	if physical.Opening != arena.OpeningPhysical || physical.DealerSeat != replay.DealerSeat ||
+		physical.OpeningDice != replay.OpeningDice || physical.ExchangeDirection != replay.ExchangeDirection {
+		t.Fatalf("physical starts diverge: %+v vs %+v", physical, replay)
+	}
+	dice := physical.OpeningDice
+	if direction, ok := entity.ExchangeDirectionFromTotal(dice[0] + dice[1]); !ok || direction != physical.ExchangeDirection {
+		t.Fatalf("invalid dice/direction: %v / %v", dice, physical.ExchangeDirection)
+	}
+
+	legacy, old := run(arena.OpeningLegacy, false)
+	if legacy.Opening != arena.OpeningLegacy || legacy.DealerSeat != 0 || legacy.OpeningDice != [2]int{} {
+		t.Fatalf("legacy opening = %s, dealer %d, dice %v", legacy.Opening, legacy.DealerSeat, legacy.OpeningDice)
+	}
+
+	const legacyWall = constant.WallSize - constant.HandSize*constant.SeatCount
+	for seat := range first {
+		before, after := first[seat].exchange, first[seat].dingque
+		wantTiles := constant.HandSize
+		if seat == physical.DealerSeat {
+			wantTiles++
+		}
+		if len(before.OwnTiles) != wantTiles || len(after.OwnTiles) != wantTiles ||
+			before.WallRemaining != legacyWall-1 || after.WallRemaining != legacyWall-1 {
+			t.Fatalf("seat %d physical deal tiles %d/%d, wall %d/%d", seat,
+				len(before.OwnTiles), len(after.OwnTiles), before.WallRemaining, after.WallRemaining)
+		}
+		if before.ExchangeDirection != physical.ExchangeDirection ||
+			!slices.Equal(before.OwnTiles, alternate[seat].exchange.OwnTiles) {
+			t.Fatalf("seat %d starts from different dealt cards", seat)
+		}
+		if len(old[seat].exchange.OwnTiles) != 0 || len(old[seat].dingque.OwnTiles) != constant.HandSize ||
+			old[seat].dingque.WallRemaining != legacyWall {
+			t.Fatalf("seat %d legacy opening unexpectedly exchanged or used physical deal", seat)
+		}
+	}
+}
+
+type openingRecorder struct {
+	exchange bot.Observation
+	dingque  bot.Observation
+	reverse  bool
+}
+
+func (r *openingRecorder) Decide(ctx context.Context, observation bot.Observation) (bot.Decision, error) {
+	switch observation.Phase {
+	case constant.HandPhaseExchange:
+		r.exchange = observation
+		if r.reverse {
+			observation.OwnTiles = slices.Clone(observation.OwnTiles)
+			slices.Reverse(observation.OwnTiles)
+		}
+	case constant.HandPhaseDingque:
+		r.dingque = observation
+	}
+	return (arena.Mechanical{}).Decide(ctx, observation)
+}
+
+func TestArenaRecordsDeclinedLegalHu(t *testing.T) {
+	var deciders [constant.SeatCount]bot.Decider
+	for seat := range deciders {
+		deciders[seat] = declineHuDecider{}
+	}
+	result, err := arena.RunGame(arena.GameConfig{Seed: 6, Deterministic: true}, nil, deciders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Faults) != 0 {
+		t.Fatalf("declining a legal Hu caused faults: %v", result.Faults)
+	}
+	summary := arena.Summarize([]*arena.GameResult{result}, nil)
+	if summary.HuChoices.SelfDraw.Declined == 0 || summary.HuChoices.Discard.Declined == 0 || summary.Wins != 0 {
+		t.Fatalf("expected both kinds of Hu to be declined: %+v", summary.HuChoices)
+	}
+}
+
+type declineHuDecider struct{}
+
+func (declineHuDecider) Decide(ctx context.Context, observation bot.Observation) (bot.Decision, error) {
+	decision, err := (arena.Mechanical{}).Decide(ctx, observation)
+	if decision.ClaimKind != constant.ClaimKindHu {
+		return decision, err
+	}
+	switch observation.Phase {
+	case constant.HandPhasePlaying:
+		decision.ClaimKind = 0
+	case constant.HandPhaseClaiming:
+		decision.ClaimKind = constant.ClaimKindPass
+	}
+	return decision, err
 }
 
 func TestArenaPanicIsolatesToFallback(t *testing.T) {
@@ -145,8 +259,11 @@ func TestSummarizeFiltersSeats(t *testing.T) {
 	results := []*arena.GameResult{
 		{
 			Seats: [constant.SeatCount]arena.SeatResult{
-				{Seat: 0, Score: 10, Won: true, WinFanTotal: 3, Wins: 1},
-				{Seat: 1, Score: -10, DealtIn: 1},
+				{
+					Seat: 0, Score: 10, Won: true, WinFanTotal: 5, Wins: 1,
+					HuChoices: arena.HuChoices{Discard: arena.HuChoiceCount{Taken: 1}},
+				},
+				{Seat: 1, Score: -10, DealtIn: 1, HighFanLoss: 16},
 				{Seat: 2, Score: 10, HuaZhu: true},
 				{Seat: 3, Score: -10, Ting: true},
 			},
@@ -159,8 +276,13 @@ func TestSummarizeFiltersSeats(t *testing.T) {
 	if all.HuaZhu != 1 || all.WinRate != 0.25 {
 		t.Fatalf("all summary rates = %+v", all)
 	}
+	if all.HighFanWins != 1 || all.HighFanWinRate != 0.25 || all.WinFanHistogram[5] != 1 ||
+		all.HighFanLoss != 16 || all.ScoreP05 != -10 || all.ScoreP01 != -10 ||
+		all.HuChoices.Discard.Taken != 1 {
+		t.Fatalf("all summary high-fan metrics = %+v", all)
+	}
 	seatZero := arena.Summarize(results, []int{0})
-	if seatZero.Seats != 1 || seatZero.AvgScore != 10 || seatZero.AvgWinFan != 3 {
+	if seatZero.Seats != 1 || seatZero.AvgScore != 10 || seatZero.AvgWinFan != 5 {
 		t.Fatalf("seat zero summary = %+v", seatZero)
 	}
 }

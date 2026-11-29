@@ -12,9 +12,10 @@ import (
 type TaskKind int64
 
 const (
-	TaskKindDingque TaskKind = 1
-	TaskKindTurn    TaskKind = 2
-	TaskKindClaim   TaskKind = 3
+	TaskKindDingque  TaskKind = 1
+	TaskKindTurn     TaskKind = 2
+	TaskKindClaim    TaskKind = 3
+	TaskKindExchange TaskKind = 4
 )
 
 // TaskKindDiscard 兼容旧调度点，等同于自己回合的完整决策。
@@ -39,16 +40,17 @@ type ObservedClaimWindow struct {
 
 // Observation 是机器人可见的信息，绝不包含牌墙顺序与其他玩家手牌。
 type Observation struct {
-	TableId       string
-	HandId        string
-	Seat          int
-	UserId        int64
-	Phase         constant.HandPhase
-	TurnSeq       int64
-	Deadline      int64
-	WallRemaining int
-	ActingSeat    int
-	DealerSeat    int
+	TableId           string
+	HandId            string
+	Seat              int
+	UserId            int64
+	Phase             constant.HandPhase
+	TurnSeq           int64
+	Deadline          int64
+	WallRemaining     int
+	ActingSeat        int
+	DealerSeat        int
+	ExchangeDirection constant.ExchangeDirection
 
 	OwnTiles       []entity.Tile
 	OwnDrawn       *entity.Tile
@@ -70,14 +72,19 @@ type Observation struct {
 	WinTiles           []entity.Tile
 	Wins               []entity.Win
 	CurrentClaimWindow *ObservedClaimWindow
+
+	// DiscardHistory includes public discards removed from the rivers by a claim.
+	DiscardHistory []entity.Discard
+	OwnSentTiles   []entity.Tile
 }
 
-// Decision 是机器人给出的决策；Kind 决定后续读取 Suit、Tile 还是 ClaimKind。
+// Decision 是机器人给出的决策；Kind 决定适用的动作字段。
 type Decision struct {
-	Kind      TaskKind
-	Suit      constant.Suit
-	Tile      entity.Tile
-	ClaimKind constant.ClaimKind
+	Kind          TaskKind
+	Suit          constant.Suit
+	Tile          entity.Tile
+	ClaimKind     constant.ClaimKind
+	ExchangeTiles [constant.ExchangeTileCount]entity.Tile
 }
 
 // Decider 是机器人决策引擎的边界。

@@ -9,12 +9,18 @@ import (
 	"mahjong/src/service/bot"
 )
 
-// Mechanical 是最小基线：最少花色定缺、有缺打缺、只胡不碰杠。
+// Mechanical 是最小基线：最少花色换牌和定缺、有缺打缺、只胡不碰杠。
 type Mechanical struct{}
 
 // Decide 实现 bot.Decider 的机械决策。
 func (Mechanical) Decide(_ context.Context, observation bot.Observation) (bot.Decision, error) {
 	switch observation.Phase {
+	case constant.HandPhaseExchange:
+		var tiles [constant.ExchangeTileCount]entity.Tile
+		if copy(tiles[:], entity.SmallestSuitExchange(observation.OwnTiles)) != len(tiles) {
+			return bot.Decision{}, errors.New("mechanical decider has no exchange")
+		}
+		return bot.Decision{Kind: bot.TaskKindExchange, ExchangeTiles: tiles}, nil
 	case constant.HandPhaseDingque:
 		return bot.Decision{Kind: bot.TaskKindDingque, Suit: leastCountSuit(observation.OwnTiles)}, nil
 	case constant.HandPhasePlaying:
@@ -47,8 +53,61 @@ func (Mechanical) Decide(_ context.Context, observation bot.Observation) (bot.De
 	}
 }
 
-// FrozenProductionConfig 返回评测用的生产快照；显式字面量避免随 DefaultConfig 漂移。
+// FrozenProductionConfig returns the current production benchmark snapshot.
 func FrozenProductionConfig() bot.Config {
+	return FrozenBalancedV8Config()
+}
+
+// FrozenBalancedV8Config preserves the balanced-v8 strategy for comparisons.
+func FrozenBalancedV8Config() bot.Config {
+	config := FrozenBalancedV7Config()
+	config.Version = "balanced-v8"
+	config.Endgame.Mode = "dict"
+	return config
+}
+
+// FrozenBalancedV7Config preserves the balanced-v7 strategy for comparisons.
+func FrozenBalancedV7Config() bot.Config {
+	config := FrozenBalancedV6Config()
+	config.Version = "balanced-v7"
+	config.EnableLiveWaitValue = true
+	config.Claim.SkippedDrawWeight = 0.75
+	config.Race.MeldPressureDiscount = 0.5
+	return config
+}
+
+// FrozenBalancedV6Config preserves the balanced-v6 strategy for comparisons.
+func FrozenBalancedV6Config() bot.Config {
+	config := FrozenBalancedV5Config()
+	config.Version = "balanced-v6"
+	config.FanWeight = 4
+	config.EnableShapeDingque = true
+	config.FanPotentialMaxShanten = 4
+	config.Budget.ExchangeSamples = 16
+	return config
+}
+
+// FrozenBalancedV5Config preserves the balanced-v5 strategy for comparisons.
+func FrozenBalancedV5Config() bot.Config {
+	config := FrozenBalancedV4Config()
+	config.Version = "balanced-v5"
+	config.EnableSmartExchange = true
+	config.FanWeight = 10
+	config.FanPotentialWeight = 4
+	return config
+}
+
+// FrozenBalancedV4Config preserves the previous production strategy for comparisons.
+func FrozenBalancedV4Config() bot.Config {
+	config := FrozenBalancedV3Config()
+	config.Version = "balanced-v4"
+	config.EnableCorrectSevenPairs = true
+	config.EnablePatternTargets = true
+	return config
+}
+
+// FrozenBalancedV3Config preserves the production benchmark before later changes.
+func FrozenBalancedV3Config() bot.Config {
 	return bot.Config{
 		Version:             "balanced-v3",
 		DefenseWeight:       1.4,
@@ -121,7 +180,7 @@ func FrozenProductionConfig() bot.Config {
 
 // FrozenBalancedV2Config 返回 balanced-v3 之前的冻结生产快照，作为回归对照。
 func FrozenBalancedV2Config() bot.Config {
-	config := FrozenProductionConfig()
+	config := FrozenBalancedV3Config()
 	config.Version = "balanced-v2"
 	config.FanPotentialWeight = 0
 	config.Endgame.Mode = "dict"
@@ -132,7 +191,7 @@ func FrozenBalancedV2Config() bot.Config {
 
 // FrozenAggressiveConfig 返回低防守、重番数与鸣牌的异构对手。
 func FrozenAggressiveConfig() bot.Config {
-	config := FrozenProductionConfig()
+	config := FrozenBalancedV3Config()
 	config.Version = "aggressive"
 	config.DefenseWeight = 0.5
 	config.FanWeight = 6
@@ -143,9 +202,23 @@ func FrozenAggressiveConfig() bot.Config {
 	return config
 }
 
+// FrozenHighFanConfig conserves closed shapes and pursues more valuable hands.
+func FrozenHighFanConfig() bot.Config {
+	config := FrozenBalancedV3Config()
+	config.Version = "high-fan"
+	config.DefenseWeight = 0.7
+	config.FanWeight = 8
+	config.FanPotentialWeight = 4
+	config.FanPotentialMaxShanten = 3
+	config.ClaimMargin = 4
+	config.Budget.SafetySamples = 8
+	config.Budget.TopCandidates = 6
+	return config
+}
+
 // FrozenDefensiveConfig 返回高防守、低鸣牌的异构对手。
 func FrozenDefensiveConfig() bot.Config {
-	config := FrozenProductionConfig()
+	config := FrozenBalancedV3Config()
 	config.Version = "defensive"
 	config.DefenseWeight = 2.2
 	config.FanWeight = 3
@@ -158,7 +231,7 @@ func FrozenDefensiveConfig() bot.Config {
 
 // FrozenEfficiencyConfig 返回只比牌效率、关闭防守与鸣牌的冻结对照参数。
 func FrozenEfficiencyConfig() bot.Config {
-	config := FrozenProductionConfig()
+	config := FrozenBalancedV3Config()
 	config.Version = "efficiency"
 	config.DefenseWeight = 0
 	config.EnableClaims = false

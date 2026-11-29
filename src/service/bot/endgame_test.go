@@ -8,6 +8,7 @@ import (
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/rule"
+	"mahjong/src/domain/value"
 )
 
 func endgameTestSession(rules rule.Engine, observation Observation) *decisionSession {
@@ -331,10 +332,89 @@ func TestEndgameLastTileAddsFan(t *testing.T) {
 	session := endgameTestSession(rules, observation)
 	state := endgameState(session, 0, hand, nil, [constant.SeatCount][]entity.Tile{0: hand})
 	full := append(append([]entity.Tile{}, hand...), tile(constant.SuitTiao, 5))
-	normal := state.winMultiplier(0, full, tile(constant.SuitTiao, 5), true, -1, false)
-	last := state.winMultiplier(0, full, tile(constant.SuitTiao, 5), true, -1, true)
+	input := value.WinInput{Tile: tile(constant.SuitTiao, 5), SelfDraw: true, FromSeat: -1}
+	normal := state.winMultiplier(0, full, input)
+	input.LastTile = true
+	last := state.winMultiplier(0, full, input)
 	if normal <= 0 || last <= normal {
 		t.Fatalf("last tile multiplier = %d, normal = %d", last, normal)
+	}
+}
+
+func TestEndgameActionScoresConcealedKongReplacementWin(t *testing.T) {
+	kong := tile(constant.SuitTiao, 9)
+	wait := tile(constant.SuitTiao, 1)
+	hand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+		[]entity.Tile{wait, kong, kong, kong, kong},
+	)
+	wall := []entity.Tile{tile(constant.SuitTong, 4), wait}
+	observation := Observation{Seat: 0, OwnTiles: hand, WallRemaining: len(wall)}
+	session := endgameTestSession(rule.NewSichuan(), observation)
+	state := newPIMCState(session, [constant.SeatCount][]entity.Tile{}, wall, hand)
+	state.precise = true
+	got, ok := state.runEndgameAction(Decision{Kind: TaskKindTurn, ClaimKind: constant.ClaimKindConcealedKong, Tile: kong})
+	meld := entity.Meld{Kind: constant.MeldKindKongConcealed, Tiles: []entity.Tile{kong, kong, kong, kong}}
+	complete := addTile(hand[:10], wait)
+	win := evaluateSyntheticWinInput(session.engine.rules, observation, complete, []entity.Meld{meld},
+		value.WinInput{Tile: wait, SelfDraw: true, AfterKong: true})
+	if win == nil {
+		t.Fatal("fixture does not win after replacement")
+	}
+	want := float64((win.Multiplier + kongConcealedPayment) * 3)
+	if !ok || got != want || !state.won[0] || len(state.wall) != 1 {
+		t.Fatalf("kong rollout = %v, ok=%v, won=%v, wall=%d, want %v", got, ok, state.won[0], len(state.wall), want)
+	}
+}
+
+func TestEndgameActionScoresAllRobKongWinners(t *testing.T) {
+	kong := tile(constant.SuitTiao, 9)
+	ourHand := concatTiles(tilesOf(constant.SuitTong, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9), []entity.Tile{kong})
+	waiter := concatTiles(
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+		tilesOf(constant.SuitTiao, 1, 1, 7, 8),
+	)
+	meld := entity.Meld{Kind: constant.MeldKindPong, Tiles: []entity.Tile{kong, kong, kong}}
+	wall := tilesOf(constant.SuitTong, 4, 5)
+	observation := Observation{Seat: 0, OwnTiles: ourHand, OwnMelds: []entity.Meld{meld}}
+	session := endgameTestSession(rule.NewSichuan(), observation)
+	sample := [constant.SeatCount][]entity.Tile{1: waiter, 2: waiter}
+	state := newPIMCState(session, sample, wall, ourHand)
+	state.precise = true
+	win := evaluateSyntheticWinInput(session.engine.rules, state.seatObservation(1), waiter, nil,
+		value.WinInput{Tile: kong, FromSeat: 0, RobKong: true})
+	if win == nil {
+		t.Fatal("fixture does not qualify to rob a kong")
+	}
+	claim, ok := state.declareKong(0, constant.ClaimKindAddedKong, kong)
+	if !ok || claim != nil || !state.won[1] || !state.won[2] || state.value != -2*float64(win.Multiplier) ||
+		len(state.wall) != len(wall) || state.melds[0][0].Kind != constant.MeldKindPong {
+		t.Fatalf("robbed kong produced claim=%+v, value=%.0f, wins=%v, meld=%+v", claim, state.value, state.won, state.melds[0][0])
+	}
+}
+
+func TestEndgameOpponentKongChargesOurSeatAndUsesReplacement(t *testing.T) {
+	kong := tile(constant.SuitTiao, 9)
+	wait := tile(constant.SuitTiao, 1)
+	ready := concatTiles(
+		tilesOf(constant.SuitWan, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+		[]entity.Tile{wait, kong, kong, kong},
+	)
+	wall := []entity.Tile{kong, tile(constant.SuitTong, 4), wait}
+	observation := Observation{Seat: 0, WallRemaining: len(wall)}
+	session := endgameTestSession(rule.NewSichuan(), observation)
+	state := newPIMCState(session, [constant.SeatCount][]entity.Tile{1: ready}, wall, nil)
+	state.precise, state.claims = true, true
+	state.takeTurn(1, false)
+	meld := entity.Meld{Kind: constant.MeldKindKongConcealed, Tiles: []entity.Tile{kong, kong, kong, kong}}
+	win := evaluateSyntheticWinInput(session.engine.rules, state.seatObservation(1), addTile(ready[:10], wait), []entity.Meld{meld},
+		value.WinInput{Tile: wait, SelfDraw: true, AfterKong: true})
+	if win == nil {
+		t.Fatal("fixture does not win after replacement")
+	}
+	want := -float64(win.Multiplier + kongConcealedPayment)
+	if !state.won[1] || len(state.wall) != 1 || state.value != want {
+		t.Fatalf("simulated opponent won=%v wall=%d net=%.0f, want true, 1, %.0f", state.won[1], len(state.wall), state.value, want)
 	}
 }
 

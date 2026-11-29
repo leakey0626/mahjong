@@ -75,7 +75,6 @@ func (a *Actor) startHand(now int64) Error {
 	a.table.PreHand = preparation
 	a.table.Status = constant.TableStatusRunning
 	a.diceAnimationUntil = time.Time{}
-	a.botExchangeAt = [constant.SeatCount]time.Time{}
 	return nil
 }
 
@@ -142,7 +141,7 @@ func (a *Actor) rollDice(current *entity.PreHand, now int64, forced bool) Error 
 
 func (a *Actor) finishDiceRoll(current *entity.PreHand, dice [2]int, now int64) {
 	if current.Stage == constant.PreHandRollExchange {
-		direction, ok := exchangeDirectionFromTotal(dice[0] + dice[1])
+		direction, ok := entity.ExchangeDirectionFromTotal(dice[0] + dice[1])
 		if !ok {
 			current.Deadline = now + constant.DiceTimeoutSeconds
 			return
@@ -162,7 +161,7 @@ func (a *Actor) finishDiceRoll(current *entity.PreHand, dice [2]int, now int64) 
 	}
 
 	roundRolls := current.Rolls[len(current.Rolls)-len(current.RoundSeats):]
-	highestSeats := highestDiceSeats(roundRolls)
+	highestSeats := entity.HighestDiceSeats(roundRolls)
 	if len(highestSeats) > 1 {
 		current.Round++
 		current.RoundSeats = highestSeats
@@ -185,35 +184,6 @@ func (a *Actor) updateDiceAnimationView() {
 			current.AnimationRemainingMS = max(1, a.diceAnimationUntil.Sub(a.deps.NowTime()).Milliseconds())
 		}
 	}
-}
-
-func exchangeDirectionFromTotal(total int) (constant.ExchangeDirection, bool) {
-	switch total {
-	case 1, 3, 7, 11:
-		return constant.ExchangeOpposite, true
-	case 2, 6, 10:
-		return constant.ExchangeNext, true
-	case 4, 8, 12:
-		return constant.ExchangePrevious, true
-	default:
-		return 0, false
-	}
-}
-
-func highestDiceSeats(rolls []entity.DiceRoll) []int {
-	maximum := 0
-	seats := make([]int, 0, len(rolls))
-	for _, roll := range rolls {
-		sum := roll.Dice[0] + roll.Dice[1]
-		if sum > maximum {
-			maximum = sum
-			seats = seats[:0]
-		}
-		if sum == maximum {
-			seats = append(seats, roll.SeatIndex)
-		}
-	}
-	return seats
 }
 
 func (a *Actor) handleExchange(userId int64, payload *value.ExchangeCommand, now int64) Error {
@@ -276,7 +246,7 @@ func (a *Actor) advancePreparation(ctx context.Context, now int64) {
 		if len(player.ExchangeTiles) != 0 {
 			continue
 		}
-		if (player.IsBot && a.botExchangeDue(seat)) || now >= current.ExchangeDeadline || a.pendingDeadlineDue(seat, now) {
+		if now >= current.ExchangeDeadline || a.pendingDeadlineDue(seat, now) {
 			if err := a.start.AutoExchange(a.table, seat, !player.IsBot, now, a); err != nil {
 				log.CtxErrorFmt(ctx, "auto exchange table %s seat %d: %v", a.table.Id, seat, err)
 			}
@@ -328,16 +298,6 @@ func (a *Actor) queueBotDice(current *entity.PreHand, clock time.Time) bool {
 	a.diceAnimationUntil = clock.Add(delay)
 	a.schedulePreparation(delay)
 	return true
-}
-
-func (a *Actor) botExchangeDue(seat int) bool {
-	clock := a.deps.NowTime()
-	if a.botExchangeAt[seat].IsZero() {
-		delay := a.deps.BotDelay()
-		a.botExchangeAt[seat] = clock.Add(delay)
-		a.schedulePreparation(delay)
-	}
-	return !clock.Before(a.botExchangeAt[seat])
 }
 
 func (a *Actor) schedulePreparation(delay time.Duration) {

@@ -148,6 +148,7 @@ func leaguePool(name string, specs []seatSpec) (opponentPool, error) {
 type runner struct {
 	rules     rule.Engine
 	workers   int
+	opening   arena.OpeningMode
 	mu        sync.Mutex
 	baselines map[string]map[int64]*arena.GameResult
 
@@ -159,6 +160,7 @@ type runner struct {
 	selection           string
 	adoptionEnabled     bool
 	progressEvery       int
+	replaceSeats        []int
 }
 
 func newRunner(rules rule.Engine, workers int) *runner {
@@ -168,6 +170,7 @@ func newRunner(rules rule.Engine, workers int) *runner {
 	return &runner{
 		rules:               rules,
 		workers:             workers,
+		opening:             arena.OpeningPhysical,
 		baselines:           make(map[string]map[int64]*arena.GameResult),
 		bootstrapIterations: 1000,
 		bootstrapMethod:     "seed",
@@ -183,62 +186,87 @@ func (r *runner) selectionValue(evaluation *Evaluation) float64 {
 }
 
 type SeedDiff struct {
-	Seed             int64   `json:"seed"`
-	CandidateScore   int64   `json:"candidate_score"`
-	BaselineScore    int64   `json:"baseline_score"`
-	ScoreDiff        float64 `json:"score_diff"`
-	CandidateWins    int     `json:"candidate_wins"`
-	BaselineWins     int     `json:"baseline_wins"`
-	CandidateDealIns int     `json:"candidate_deal_ins"`
-	BaselineDealIns  int     `json:"baseline_deal_ins"`
-	CandidateHuaZhu  int     `json:"candidate_hua_zhu"`
-	BaselineHuaZhu   int     `json:"baseline_hua_zhu"`
-	Composite        float64 `json:"composite"`
+	Seed                               int64   `json:"seed"`
+	CandidateScore                     int64   `json:"candidate_score"`
+	BaselineScore                      int64   `json:"baseline_score"`
+	ScoreDiff                          float64 `json:"score_diff"`
+	CandidateWins                      int     `json:"candidate_wins"`
+	BaselineWins                       int     `json:"baseline_wins"`
+	CandidateDealIns                   int     `json:"candidate_deal_ins"`
+	BaselineDealIns                    int     `json:"baseline_deal_ins"`
+	CandidateHighFanDealInLoss         int64   `json:"candidate_high_fan_deal_in_loss"`
+	BaselineHighFanDealInLoss          int64   `json:"baseline_high_fan_deal_in_loss"`
+	CandidateExternalHighFanDealInLoss int64   `json:"candidate_external_high_fan_deal_in_loss"`
+	BaselineExternalHighFanDealInLoss  int64   `json:"baseline_external_high_fan_deal_in_loss"`
+	CandidateHuaZhu                    int     `json:"candidate_hua_zhu"`
+	BaselineHuaZhu                     int     `json:"baseline_hua_zhu"`
+	Composite                          float64 `json:"composite"`
+}
+
+// PairedLoss reports paid points per candidate seat per hand. A negative
+// difference means the candidate paid less than the baseline did.
+type PairedLoss struct {
+	Candidate float64 `json:"candidate"`
+	Baseline  float64 `json:"baseline"`
+	Diff      float64 `json:"diff"`
+	Low       float64 `json:"low"`
+	High      float64 `json:"high"`
+	DiffSD    float64 `json:"diff_sd"`
 }
 
 type Evaluation struct {
-	Label                string        `json:"label"`
-	Config               bot.Config    `json:"config"`
-	Opponent             string        `json:"opponent"`
-	PoolID               string        `json:"pool_id"`
-	PoolSpec             string        `json:"pool_spec"`
-	PoolFingerprint      string        `json:"pool_fingerprint"`
-	CandidateVersion     string        `json:"candidate_version"`
-	CandidateFingerprint string        `json:"candidate_fingerprint"`
-	Deterministic        bool          `json:"deterministic"`
-	LatencyMode          string        `json:"latency_mode"`
-	BootstrapMethod      string        `json:"bootstrap_method"`
-	Seeds                int           `json:"seeds"`
-	Games                int           `json:"games"`
-	SeatSamples          int           `json:"seat_samples"`
-	FaultedGames         int           `json:"faulted_games"`
-	Candidate            arena.Summary `json:"candidate"`
-	Baseline             arena.Summary `json:"baseline"`
-	PairedMean           float64       `json:"paired_mean"`
-	PairedLow            float64       `json:"paired_low"`
-	PairedHigh           float64       `json:"paired_high"`
-	PairedLowIID         float64       `json:"paired_low_iid"`
-	PairedHighIID        float64       `json:"paired_high_iid"`
-	DiffSD               float64       `json:"diff_sd"`
-	SeedsPositive        int           `json:"seeds_positive"`
-	Composite            float64       `json:"composite"`
-	CompositeLow         float64       `json:"composite_low"`
-	CompositeHigh        float64       `json:"composite_high"`
-	WinRateDiff          float64       `json:"win_rate_diff"`
-	WinRateLow           float64       `json:"win_rate_low"`
-	WinRateHigh          float64       `json:"win_rate_high"`
-	DealInDiff           float64       `json:"deal_in_diff"`
-	DealInLow            float64       `json:"deal_in_low"`
-	DealInHigh           float64       `json:"deal_in_high"`
-	HuaZhuDiff           float64       `json:"hua_zhu_diff"`
-	HuaZhuLow            float64       `json:"hua_zhu_low"`
-	HuaZhuHigh           float64       `json:"hua_zhu_high"`
-	MinDetectableEffect  float64       `json:"min_detectable_effect"`
-	ThroughputGamesPerS  float64       `json:"throughput_games_per_sec"`
-	Adopt                bool          `json:"adopt"`
-	AdoptionReason       string        `json:"adoption_reason"`
-	ElapsedMS            float64       `json:"elapsed_ms"`
-	SeedDiffs            []SeedDiff    `json:"-"`
+	Label                     string        `json:"label"`
+	Config                    bot.Config    `json:"config"`
+	Opponent                  string        `json:"opponent"`
+	PoolID                    string        `json:"pool_id"`
+	PoolSpec                  string        `json:"pool_spec"`
+	PoolFingerprint           string        `json:"pool_fingerprint"`
+	CandidateVersion          string        `json:"candidate_version"`
+	CandidateFingerprint      string        `json:"candidate_fingerprint"`
+	Opening                   string        `json:"opening"`
+	Deterministic             bool          `json:"deterministic"`
+	LatencyMode               string        `json:"latency_mode"`
+	BootstrapMethod           string        `json:"bootstrap_method"`
+	Seeds                     int           `json:"seeds"`
+	Games                     int           `json:"games"`
+	SeatSamples               int           `json:"seat_samples"`
+	FaultedGames              int           `json:"faulted_games"`
+	Candidate                 arena.Summary `json:"candidate"`
+	Baseline                  arena.Summary `json:"baseline"`
+	PairedMean                float64       `json:"paired_mean"`
+	PairedLow                 float64       `json:"paired_low"`
+	PairedHigh                float64       `json:"paired_high"`
+	PairedLowIID              float64       `json:"paired_low_iid"`
+	PairedHighIID             float64       `json:"paired_high_iid"`
+	DiffSD                    float64       `json:"diff_sd"`
+	SeedsPositive             int           `json:"seeds_positive"`
+	Composite                 float64       `json:"composite"`
+	CompositeLow              float64       `json:"composite_low"`
+	CompositeHigh             float64       `json:"composite_high"`
+	WinRateDiff               float64       `json:"win_rate_diff"`
+	WinRateLow                float64       `json:"win_rate_low"`
+	WinRateHigh               float64       `json:"win_rate_high"`
+	DealInDiff                float64       `json:"deal_in_diff"`
+	DealInLow                 float64       `json:"deal_in_low"`
+	DealInHigh                float64       `json:"deal_in_high"`
+	HighFanDealInLoss         PairedLoss    `json:"high_fan_deal_in_loss"`
+	ExternalHighFanDealInLoss *PairedLoss   `json:"external_high_fan_deal_in_loss,omitempty"`
+	HuaZhuDiff                float64       `json:"hua_zhu_diff"`
+	HuaZhuLow                 float64       `json:"hua_zhu_low"`
+	HuaZhuHigh                float64       `json:"hua_zhu_high"`
+	MinDetectableEffect       float64       `json:"min_detectable_effect"`
+	ThroughputGamesPerS       float64       `json:"throughput_games_per_sec"`
+	Adopt                     bool          `json:"adopt"`
+	AdoptionReason            string        `json:"adoption_reason"`
+	ElapsedMS                 float64       `json:"elapsed_ms"`
+
+	ReplaceSeats          []int          `json:"replace_seats,omitempty"`
+	CandidateGamesPerSeed int            `json:"candidate_games_per_seed"`
+	CandidateSeatsPerSeed int            `json:"candidate_seats_per_seed"`
+	CandidateOpponents    *arena.Summary `json:"candidate_opponents,omitempty"`
+	BaselineOpponents     *arena.Summary `json:"baseline_opponents,omitempty"`
+
+	SeedDiffs []SeedDiff `json:"-"`
 }
 
 func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool opponentPool) (*Evaluation, error) {
@@ -259,27 +287,46 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 	if err != nil {
 		return nil, fmt.Errorf("%s baseline: %w", label, err)
 	}
-	total := len(unique) * constant.SeatCount
-	results := make([]*arena.GameResult, total)
+	groups := make([][]int, constant.SeatCount)
+	for seat := range groups {
+		groups[seat] = []int{seat}
+	}
+	seatsPerSeed := constant.SeatCount
+	var opponentSeats []int
+	if len(r.replaceSeats) > 0 {
+		groups = [][]int{r.replaceSeats}
+		seatsPerSeed = len(r.replaceSeats)
+		var replaced [constant.SeatCount]bool
+		for _, seat := range r.replaceSeats {
+			replaced[seat] = true
+		}
+		for seat, isReplaced := range replaced {
+			if !isReplaced {
+				opponentSeats = append(opponentSeats, seat)
+			}
+		}
+	}
+
+	gamesPerSeed := len(groups)
+	totalGames := len(unique) * gamesPerSeed
+	results := make([]*arena.GameResult, totalGames)
 	var completed int64
-	err = parallelFor(total, r.workers, func(index int) error {
-		seed := unique[index/constant.SeatCount]
-		seat := index % constant.SeatCount
+	err = parallelFor(totalGames, r.workers, func(index int) error {
+		seed := unique[index/gamesPerSeed]
+		seats := groups[index%gamesPerSeed]
 		deciders := pool.build(r.rules)
-		deciders[seat] = seatSpec{Name: "candidate", Config: &candidateConfig}.build(r.rules, pool.deterministic)
-		result, runErr := arena.RunGame(arena.GameConfig{
-			Seed:          seed,
-			HandId:        benchHandID(seed),
-			Deterministic: pool.deterministic,
-		}, r.rules, deciders)
+		for _, seat := range seats {
+			deciders[seat] = seatSpec{Name: "candidate", Config: &candidateConfig}.build(r.rules, pool.deterministic)
+		}
+		result, runErr := arena.RunGame(r.gameConfig(seed, pool.deterministic), r.rules, deciders)
 		if runErr != nil {
-			return fmt.Errorf("seed %d seat %d: %w", seed, seat, runErr)
+			return fmt.Errorf("seed %d seats %v: %w", seed, seats, runErr)
 		}
 		results[index] = result
 		if r.progressEvery > 0 {
 			done := atomic.AddInt64(&completed, 1)
-			if done%int64(r.progressEvery*constant.SeatCount) == 0 {
-				log.Printf("%s progress: %d/%d candidate games (%.0fs)", label, done, total,
+			if done%int64(r.progressEvery*gamesPerSeed) == 0 {
+				log.Printf("%s progress: %d/%d candidate games (%.0fs)", label, done, totalGames,
 					time.Since(started).Seconds())
 			}
 		}
@@ -288,13 +335,22 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)
 	}
-	candidateSeats := make([]arena.SeatResult, 0, total)
-	baselineSeats := make([]arena.SeatResult, 0, total)
-	seatDiffs := make([]float64, 0, total)
+	seatSamples := len(unique) * seatsPerSeed
+	candidateSeats := make([]arena.SeatResult, 0, seatSamples)
+	baselineSeats := make([]arena.SeatResult, 0, seatSamples)
+	candidateOpponentSeats := make([]arena.SeatResult, 0, len(unique)*len(opponentSeats))
+	baselineOpponentSeats := make([]arena.SeatResult, 0, len(unique)*len(opponentSeats))
+	seatDiffs := make([]float64, 0, seatSamples)
 	seedScore := make([]float64, 0, len(unique))
 	seedComposite := make([]float64, 0, len(unique))
 	seedWin := make([]float64, 0, len(unique))
 	seedDealIn := make([]float64, 0, len(unique))
+	seedHighFanDealInLoss := make([]float64, 0, len(unique))
+	var seedExternalHighFanDealInLoss []float64
+	if len(opponentSeats) > 0 {
+		seedExternalHighFanDealInLoss = make([]float64, 0, len(unique))
+	}
+	var candidateExternalLoss, baselineExternalLoss int64
 	seedHuaZhu := make([]float64, 0, len(unique))
 	seedDiffs := make([]SeedDiff, 0, len(unique))
 	faulted := 0
@@ -307,38 +363,43 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 			faulted++
 		}
 		record := SeedDiff{Seed: seed}
-		candidateGameFaulted := false
-		for seat := 0; seat < constant.SeatCount; seat++ {
-			result := results[seedIndex*constant.SeatCount+seat]
-			if len(result.Faults) > 0 && !candidateGameFaulted {
+		for groupIndex, group := range groups {
+			result := results[seedIndex*gamesPerSeed+groupIndex]
+			if len(result.Faults) > 0 {
 				faulted++
-				candidateGameFaulted = true
 			}
-			candidateSeat := result.Seats[seat]
-			baselineSeat := baseline.Seats[seat]
-			candidateSeats = append(candidateSeats, candidateSeat)
-			baselineSeats = append(baselineSeats, baselineSeat)
-			diff := float64(candidateSeat.Score - baselineSeat.Score)
-			seatDiffs = append(seatDiffs, diff)
-			record.ScoreDiff += diff
-			record.CandidateScore += candidateSeat.Score
-			record.BaselineScore += baselineSeat.Score
-			if candidateSeat.Won {
-				record.CandidateWins++
+			for _, seat := range group {
+				candidateSeat := result.Seats[seat]
+				baselineSeat := baseline.Seats[seat]
+				candidateSeats = append(candidateSeats, candidateSeat)
+				baselineSeats = append(baselineSeats, baselineSeat)
+				diff := float64(candidateSeat.Score - baselineSeat.Score)
+				seatDiffs = append(seatDiffs, diff)
+				record.ScoreDiff += diff
+				record.CandidateScore += candidateSeat.Score
+				record.BaselineScore += baselineSeat.Score
+				if candidateSeat.Won {
+					record.CandidateWins++
+				}
+				if baselineSeat.Won {
+					record.BaselineWins++
+				}
+				record.CandidateDealIns += candidateSeat.DealtIn
+				record.BaselineDealIns += baselineSeat.DealtIn
+				record.addHighFanDealInLoss(&candidateSeat, &baselineSeat, opponentSeats)
+				if candidateSeat.HuaZhu {
+					record.CandidateHuaZhu++
+				}
+				if baselineSeat.HuaZhu {
+					record.BaselineHuaZhu++
+				}
 			}
-			if baselineSeat.Won {
-				record.BaselineWins++
-			}
-			record.CandidateDealIns += candidateSeat.DealtIn
-			record.BaselineDealIns += baselineSeat.DealtIn
-			if candidateSeat.HuaZhu {
-				record.CandidateHuaZhu++
-			}
-			if baselineSeat.HuaZhu {
-				record.BaselineHuaZhu++
+			for _, seat := range opponentSeats {
+				candidateOpponentSeats = append(candidateOpponentSeats, result.Seats[seat])
+				baselineOpponentSeats = append(baselineOpponentSeats, baseline.Seats[seat])
 			}
 		}
-		seats := float64(constant.SeatCount)
+		seats := float64(seatsPerSeed)
 		record.ScoreDiff /= seats
 		record.Composite = record.ScoreDiff +
 			compositeWinWeight*float64(record.CandidateWins-record.BaselineWins)/seats -
@@ -348,6 +409,13 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 		seedComposite = append(seedComposite, record.Composite)
 		seedWin = append(seedWin, float64(record.CandidateWins-record.BaselineWins)/seats)
 		seedDealIn = append(seedDealIn, float64(record.CandidateDealIns-record.BaselineDealIns)/seats)
+		seedHighFanDealInLoss = append(seedHighFanDealInLoss, float64(record.CandidateHighFanDealInLoss-record.BaselineHighFanDealInLoss)/seats)
+		if len(opponentSeats) > 0 {
+			seedExternalHighFanDealInLoss = append(seedExternalHighFanDealInLoss,
+				float64(record.CandidateExternalHighFanDealInLoss-record.BaselineExternalHighFanDealInLoss)/seats)
+			candidateExternalLoss += record.CandidateExternalHighFanDealInLoss
+			baselineExternalLoss += record.BaselineExternalHighFanDealInLoss
+		}
 		seedHuaZhu = append(seedHuaZhu, float64(record.CandidateHuaZhu-record.BaselineHuaZhu)/seats)
 		seedDiffs = append(seedDiffs, record)
 	}
@@ -360,48 +428,67 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 	winLow, winHigh := clusterBootstrapCI(seedWin, iterations, r.bootstrapSeed())
 	dealInLow, dealInHigh := clusterBootstrapCI(seedDealIn, iterations, r.bootstrapSeed())
 	huaZhuLow, huaZhuHigh := clusterBootstrapCI(seedHuaZhu, iterations, r.bootstrapSeed())
+	highFanDealInLoss := r.pairedLoss(seedHighFanDealInLoss, candidateSummary.HighFanDealInLoss, baselineSummary.HighFanDealInLoss, seatSamples)
+	var externalHighFanDealInLoss *PairedLoss
+	if len(opponentSeats) > 0 {
+		loss := r.pairedLoss(seedExternalHighFanDealInLoss, candidateExternalLoss, baselineExternalLoss, seatSamples)
+		externalHighFanDealInLoss = &loss
+	}
 	elapsed := time.Since(started)
 	evaluation := &Evaluation{
-		Label:                label,
-		Config:               candidateConfig,
-		Opponent:             pool.name,
-		PoolID:               pool.key(),
-		PoolSpec:             pool.specString(),
-		PoolFingerprint:      pool.fingerprint(),
-		CandidateVersion:     candidateConfig.Version,
-		CandidateFingerprint: candidateConfig.Fingerprint(),
-		Deterministic:        pool.deterministic,
-		LatencyMode:          latencyMode(pool.deterministic),
-		BootstrapMethod:      r.bootstrapMethod,
-		Seeds:                len(unique),
-		Games:                total + len(unique),
-		SeatSamples:          total,
-		FaultedGames:         faulted,
-		Candidate:            candidateSummary,
-		Baseline:             baselineSummary,
-		PairedMean:           mean(seedScore),
-		PairedLow:            low,
-		PairedHigh:           high,
-		PairedLowIID:         lowIID,
-		PairedHighIID:        highIID,
-		DiffSD:               sampleSD(seedScore),
-		SeedsPositive:        positiveCount(seedScore),
-		Composite:            composite(candidateSummary, baselineSummary),
-		CompositeLow:         compositeLow,
-		CompositeHigh:        compositeHigh,
-		WinRateDiff:          mean(seedWin),
-		WinRateLow:           winLow,
-		WinRateHigh:          winHigh,
-		DealInDiff:           mean(seedDealIn),
-		DealInLow:            dealInLow,
-		DealInHigh:           dealInHigh,
-		HuaZhuDiff:           mean(seedHuaZhu),
-		HuaZhuLow:            huaZhuLow,
-		HuaZhuHigh:           huaZhuHigh,
-		MinDetectableEffect:  2.8 * sampleSD(seedScore) / math.Sqrt(float64(len(unique))),
-		ThroughputGamesPerS:  float64(total+len(unique)) / elapsed.Seconds(),
-		ElapsedMS:            float64(elapsed) / float64(time.Millisecond),
-		SeedDiffs:            seedDiffs,
+		Label:                     label,
+		Config:                    candidateConfig,
+		Opponent:                  pool.name,
+		PoolID:                    pool.key(),
+		PoolSpec:                  pool.specString(),
+		PoolFingerprint:           pool.fingerprint(),
+		CandidateVersion:          candidateConfig.Version,
+		CandidateFingerprint:      candidateConfig.Fingerprint(),
+		Opening:                   string(r.opening),
+		Deterministic:             pool.deterministic,
+		LatencyMode:               latencyMode(pool.deterministic),
+		BootstrapMethod:           r.bootstrapMethod,
+		Seeds:                     len(unique),
+		Games:                     totalGames + len(unique),
+		SeatSamples:               seatSamples,
+		FaultedGames:              faulted,
+		Candidate:                 candidateSummary,
+		Baseline:                  baselineSummary,
+		PairedMean:                mean(seedScore),
+		PairedLow:                 low,
+		PairedHigh:                high,
+		PairedLowIID:              lowIID,
+		PairedHighIID:             highIID,
+		DiffSD:                    sampleSD(seedScore),
+		SeedsPositive:             positiveCount(seedScore),
+		Composite:                 composite(candidateSummary, baselineSummary),
+		CompositeLow:              compositeLow,
+		CompositeHigh:             compositeHigh,
+		WinRateDiff:               mean(seedWin),
+		WinRateLow:                winLow,
+		WinRateHigh:               winHigh,
+		DealInDiff:                mean(seedDealIn),
+		DealInLow:                 dealInLow,
+		DealInHigh:                dealInHigh,
+		HighFanDealInLoss:         highFanDealInLoss,
+		ExternalHighFanDealInLoss: externalHighFanDealInLoss,
+		HuaZhuDiff:                mean(seedHuaZhu),
+		HuaZhuLow:                 huaZhuLow,
+		HuaZhuHigh:                huaZhuHigh,
+		MinDetectableEffect:       2.8 * sampleSD(seedScore) / math.Sqrt(float64(len(unique))),
+		ThroughputGamesPerS:       float64(totalGames+len(unique)) / elapsed.Seconds(),
+		ElapsedMS:                 float64(elapsed) / float64(time.Millisecond),
+
+		ReplaceSeats:          append([]int(nil), r.replaceSeats...),
+		CandidateGamesPerSeed: gamesPerSeed,
+		CandidateSeatsPerSeed: seatsPerSeed,
+		SeedDiffs:             seedDiffs,
+	}
+	if len(opponentSeats) > 0 {
+		candidateOpponents := arena.SummarizeSeats(candidateOpponentSeats, len(unique))
+		baselineOpponents := arena.SummarizeSeats(baselineOpponentSeats, len(unique))
+		evaluation.CandidateOpponents = &candidateOpponents
+		evaluation.BaselineOpponents = &baselineOpponents
 	}
 	if r.adoptionEnabled {
 		applyAdoption(evaluation, r.minEffect, r.maxP95MS, r.maxP99MS)
@@ -409,6 +496,29 @@ func (r *runner) evaluate(label string, config bot.Config, seeds []int64, pool o
 		evaluation.AdoptionReason = "adoption gate not applicable"
 	}
 	return evaluation, nil
+}
+
+// The external split is available for fixed lineups where opponentSeats
+// identifies unchanged recipients in both the candidate and baseline games.
+func (r *SeedDiff) addHighFanDealInLoss(candidate, baseline *arena.SeatResult, opponentSeats []int) {
+	r.CandidateHighFanDealInLoss += candidate.HighFanDealInLoss
+	r.BaselineHighFanDealInLoss += baseline.HighFanDealInLoss
+	for _, seat := range opponentSeats {
+		r.CandidateExternalHighFanDealInLoss += candidate.HighFanDealInLossByWinner[seat]
+		r.BaselineExternalHighFanDealInLoss += baseline.HighFanDealInLossByWinner[seat]
+	}
+}
+
+func (r *runner) pairedLoss(seedDiffs []float64, candidateTotal, baselineTotal int64, seats int) PairedLoss {
+	low, high := clusterBootstrapCI(seedDiffs, r.bootstrapIterations, r.bootstrapSeed())
+	return PairedLoss{
+		Candidate: float64(candidateTotal) / float64(seats),
+		Baseline:  float64(baselineTotal) / float64(seats),
+		Diff:      mean(seedDiffs),
+		Low:       low,
+		High:      high,
+		DiffSD:    sampleSD(seedDiffs),
+	}
 }
 
 func (r *runner) bootstrapSeed() int64 {
@@ -451,12 +561,21 @@ func latencyMode(deterministic bool) string {
 	return "wall_clock"
 }
 
+func (r *runner) gameConfig(seed int64, deterministic bool) arena.GameConfig {
+	return arena.GameConfig{
+		Seed:          seed,
+		HandId:        benchHandID(seed),
+		Opening:       r.opening,
+		Deterministic: deterministic,
+	}
+}
+
 func benchHandID(seed int64) string {
 	return fmt.Sprintf("bench-%d", seed)
 }
 
 func (r *runner) ensureBaselines(pool opponentPool, seeds []int64) (map[int64]*arena.GameResult, error) {
-	key := pool.key()
+	key := string(r.opening) + "|" + pool.key()
 	r.mu.Lock()
 	cached := r.baselines[key]
 	if cached == nil {
@@ -475,11 +594,7 @@ func (r *runner) ensureBaselines(pool opponentPool, seeds []int64) (map[int64]*a
 	}
 	results := make([]*arena.GameResult, len(missing))
 	err := parallelFor(len(missing), r.workers, func(index int) error {
-		result, runErr := arena.RunGame(arena.GameConfig{
-			Seed:          missing[index],
-			HandId:        benchHandID(missing[index]),
-			Deterministic: pool.deterministic,
-		}, r.rules, pool.build(r.rules))
+		result, runErr := arena.RunGame(r.gameConfig(missing[index], pool.deterministic), r.rules, pool.build(r.rules))
 		if runErr != nil {
 			return fmt.Errorf("baseline seed %d: %w", missing[index], runErr)
 		}

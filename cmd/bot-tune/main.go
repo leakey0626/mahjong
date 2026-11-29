@@ -5,12 +5,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
+	"mahjong/src/constant"
 	"mahjong/src/domain/rule"
 	"mahjong/src/service/bot"
 	"mahjong/src/service/bot/arena"
@@ -32,6 +35,8 @@ type report struct {
 	Workers              int           `json:"workers"`
 	Seeds                int           `json:"seeds"`
 	SeedOffset           int64         `json:"seed_offset"`
+	Opening              string        `json:"opening"`
+	ReplaceSeats         []int         `json:"replace_seats,omitempty"`
 	Deterministic        bool          `json:"deterministic"`
 	Bootstrap            string        `json:"bootstrap"`
 	Selection            string        `json:"selection"`
@@ -51,6 +56,11 @@ type report struct {
 	BestConfig           *bot.Config   `json:"best_config,omitempty"`
 }
 
+type candidateOverlay struct {
+	name string
+	path string
+}
+
 func main() {
 	mode := flag.String("mode", "sweep", "sweep|search|ablate|validate|h2h|eval")
 	workers := flag.Int("workers", runtime.NumCPU(), "parallel workers")
@@ -59,13 +69,15 @@ func main() {
 	testSeeds := flag.Int("test-seeds", 400, "held-out test seed count for validate")
 	iterations := flag.Int("iterations", 60, "random search iterations")
 	configPath := flag.String("config", "", "candidate config JSON overlay")
-	configBase := flag.String("config-base", "", "candidate base config: production|default|<path>")
+	configBase := flag.String("config-base", "", "candidate base config: production|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|default|<path>")
 	out := flag.String("out", "bot-tune-report.json", "report output path")
-	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v2|aggressive|defensive|configured:<path>")
+	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|balanced_v2|aggressive|defensive|high_fan|configured:<path>")
 	opponentName := flag.String("opponent", "", "legacy alias for -opponents")
 	poolConfigPath := flag.String("pool-config", "", "legacy opponent config for -opponent configured")
 	seeds := flag.Int("seeds", 2000, "h2h/eval seed count")
 	seedOffset := flag.Int64("seed-offset", h2hOffset, "h2h/eval seed offset")
+	replaceSeats := flag.String("replace-seats", "", "one grouped candidate lineup on these zero-based seats, e.g. 0,1,2")
+	opening := flag.String("opening", string(arena.OpeningPhysical), "opening phases: physical|legacy")
 	deterministic := flag.Bool("deterministic", false, "deterministic decision budget (default true unless set)")
 	bootstrapMode := flag.String("bootstrap", "seed", "bootstrap method: seed|iid")
 	bootstrapIters := flag.Int("bootstrap-iterations", 2000, "bootstrap iterations")
@@ -74,9 +86,24 @@ func main() {
 	maxP99 := flag.Float64("max-p99-ms", 0, "p99 latency guard in ms (0=off)")
 	adopt := flag.Bool("adopt", false, "apply the adoption gate in eval mode")
 	progressEvery := flag.Int("progress-every", 0, "log every N seeds (0=off)")
-	dumpSeedDiffs := flag.String("dump-seed-diffs", "", "write primary per-seed diffs JSONL")
+	dumpSeedDiffs := flag.String("dump-seed-diffs", "", "write per-seed diffs JSONL (multiple eval candidates add a name before the extension)")
 	selection := flag.String("selection", "lower", "sweep/search selection: lower|composite")
 	robustness := flag.Bool("robustness", true, "h2h also evaluates efficiency, mechanical and league pools")
+	var candidateOverlays []candidateOverlay
+	flag.Func("candidate", "eval candidate as name=JSON-path (repeatable, uses the same base and opponents)", func(spec string) error {
+		name, path, ok := strings.Cut(spec, "=")
+		name = strings.TrimSpace(name)
+		if !ok || name == "" || path == "" {
+			return fmt.Errorf("expected name=JSON-path")
+		}
+		for _, existing := range candidateOverlays {
+			if existing.name == name {
+				return fmt.Errorf("duplicate candidate %q", name)
+			}
+		}
+		candidateOverlays = append(candidateOverlays, candidateOverlay{name: name, path: path})
+		return nil
+	})
 	compareDefault := flag.Bool("compare-default", true, "validate mode also evaluates DefaultConfig")
 	skipEfficiency := flag.Bool("skip-efficiency", false, "validate mode skips the efficiency pool")
 	flag.Parse()
@@ -86,6 +113,10 @@ func main() {
 	deterministicBenchmark := true
 	if explicit["deterministic"] {
 		deterministicBenchmark = *deterministic
+	}
+	openingMode := arena.OpeningMode(*opening)
+	if openingMode != arena.OpeningPhysical && openingMode != arena.OpeningLegacy {
+		log.Fatalf("unknown opening %q", *opening)
 	}
 	if *selection != "lower" && *selection != "composite" {
 		log.Fatalf("unknown selection %q", *selection)
@@ -97,6 +128,15 @@ func main() {
 	case "sweep", "search", "ablate", "validate", "h2h", "eval":
 	default:
 		log.Fatalf("unknown mode %q", *mode)
+	}
+
+	if len(candidateOverlays) > 0 && *mode != "eval" {
+		log.Fatal("-candidate requires -mode eval")
+	}
+
+	replacements, err := parseReplaceSeats(*replaceSeats)
+	if err != nil {
+		log.Fatalf("replace seats: %v", err)
 	}
 
 	base, err := resolveCandidateBase(*mode, *configBase, *configPath)
@@ -121,6 +161,8 @@ func main() {
 	}
 
 	runner := newRunner(rules, *workers)
+	runner.opening = openingMode
+	runner.replaceSeats = replacements
 	runner.bootstrapIterations = *bootstrapIters
 	runner.bootstrapMethod = *bootstrapMode
 	runner.minEffect = *minEffect
@@ -141,6 +183,8 @@ func main() {
 		Workers:              *workers,
 		Seeds:                *seeds,
 		SeedOffset:           *seedOffset,
+		Opening:              string(openingMode),
+		ReplaceSeats:         replacements,
 		Deterministic:        deterministicBenchmark,
 		Bootstrap:            *bootstrapMode,
 		Selection:            *selection,
@@ -262,13 +306,37 @@ func main() {
 		}
 	case "eval":
 		evalSeeds := makeSeeds(*seeds, *seedOffset)
-		evaluation, evalErr := runner.evaluate("eval/candidate-vs-"+pool.name, base, evalSeeds, pool)
-		if evalErr != nil {
-			log.Fatalf("eval: %v", evalErr)
+		if len(candidateOverlays) == 0 {
+			candidateOverlays = []candidateOverlay{{name: "candidate-vs-" + pool.name}}
 		}
-		logEval(evaluation)
-		result.Primary = evaluation
-		result.Evaluations = append(result.Evaluations, evaluation)
+		configs := make([]bot.Config, 0, len(candidateOverlays))
+		for _, candidate := range candidateOverlays {
+			config, loadErr := loadConfigInto(candidate.path, base)
+			if loadErr != nil {
+				log.Fatalf("load candidate %s: %v", candidate.name, loadErr)
+			}
+			configs = append(configs, config)
+		}
+		for index, candidate := range candidateOverlays {
+			evaluation, evalErr := runner.evaluate("eval/"+candidate.name, configs[index], evalSeeds, pool)
+			if evalErr != nil {
+				log.Fatalf("eval: %v", evalErr)
+			}
+			logEval(evaluation)
+			result.Evaluations = append(result.Evaluations, evaluation)
+			if *dumpSeedDiffs != "" {
+				path := *dumpSeedDiffs
+				if len(candidateOverlays) > 1 {
+					ext := filepath.Ext(path)
+					path = strings.TrimSuffix(path, ext) + "." + url.PathEscape(candidate.name) + ext
+				}
+				if err := writeSeedDiffs(path, evaluation); err != nil {
+					log.Fatalf("dump seed diffs: %v", err)
+				}
+				log.Printf("seed diffs written to %s", path)
+			}
+		}
+		result.Primary = result.Evaluations[0]
 	}
 
 	finished := time.Now()
@@ -287,6 +355,30 @@ func main() {
 	log.Printf("report written to %s", *out)
 }
 
+func parseReplaceSeats(spec string) ([]int, error) {
+	if spec == "" {
+		return nil, nil
+	}
+	parts := strings.Split(spec, ",")
+	if len(parts) >= constant.SeatCount {
+		return nil, fmt.Errorf("at least one seat must remain as an opponent")
+	}
+	seats := make([]int, 0, len(parts))
+	seen := [constant.SeatCount]bool{}
+	for _, part := range parts {
+		seat, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || seat < 0 || seat >= constant.SeatCount {
+			return nil, fmt.Errorf("invalid seat %q", part)
+		}
+		if seen[seat] {
+			return nil, fmt.Errorf("repeated seat %d", seat)
+		}
+		seen[seat] = true
+		seats = append(seats, seat)
+	}
+	return seats, nil
+}
+
 func resolveCandidateBase(mode, baseName, overlayPath string) (bot.Config, error) {
 	if baseName == "" {
 		if mode == "h2h" {
@@ -299,6 +391,18 @@ func resolveCandidateBase(mode, baseName, overlayPath string) (bot.Config, error
 	switch baseName {
 	case "production":
 		base = arena.FrozenProductionConfig()
+	case "balanced_v8", "balanced-v8", "v8":
+		base = arena.FrozenBalancedV8Config()
+	case "balanced_v7", "balanced-v7", "v7":
+		base = arena.FrozenBalancedV7Config()
+	case "balanced_v6", "balanced-v6", "v6":
+		base = arena.FrozenBalancedV6Config()
+	case "balanced_v5", "balanced-v5", "v5":
+		base = arena.FrozenBalancedV5Config()
+	case "balanced_v4", "balanced-v4", "v4":
+		base = arena.FrozenBalancedV4Config()
+	case "balanced_v3", "balanced-v3", "v3":
+		base = arena.FrozenBalancedV3Config()
 	case "default":
 		base = bot.DefaultConfig()
 	default:
@@ -362,12 +466,26 @@ func resolveSeatSpec(part, legacyConfigPath string) (seatSpec, error) {
 		return engineSpec("efficiency", arena.FrozenEfficiencyConfig()), nil
 	case part == "production":
 		return engineSpec("production", arena.FrozenProductionConfig()), nil
+	case part == "balanced_v8", part == "balanced-v8", part == "v8":
+		return engineSpec("balanced_v8", arena.FrozenBalancedV8Config()), nil
+	case part == "balanced_v7", part == "balanced-v7", part == "v7":
+		return engineSpec("balanced_v7", arena.FrozenBalancedV7Config()), nil
+	case part == "balanced_v6", part == "balanced-v6", part == "v6":
+		return engineSpec("balanced_v6", arena.FrozenBalancedV6Config()), nil
+	case part == "balanced_v5", part == "balanced-v5", part == "v5":
+		return engineSpec("balanced_v5", arena.FrozenBalancedV5Config()), nil
+	case part == "balanced_v4", part == "balanced-v4", part == "v4":
+		return engineSpec("balanced_v4", arena.FrozenBalancedV4Config()), nil
+	case part == "balanced_v3", part == "balanced-v3", part == "v3":
+		return engineSpec("balanced_v3", arena.FrozenBalancedV3Config()), nil
 	case part == "balanced_v2", part == "v2":
 		return engineSpec("balanced_v2", arena.FrozenBalancedV2Config()), nil
 	case part == "aggressive":
 		return engineSpec("aggressive", arena.FrozenAggressiveConfig()), nil
 	case part == "defensive":
 		return engineSpec("defensive", arena.FrozenDefensiveConfig()), nil
+	case part == "high_fan":
+		return engineSpec("high_fan", arena.FrozenHighFanConfig()), nil
 	case part == "configured":
 		if legacyConfigPath == "" {
 			return seatSpec{}, fmt.Errorf("configured seat requires configured:<path> or -pool-config")
@@ -429,7 +547,35 @@ func prepareBenchmarkConfig(config bot.Config, deterministic bool) bot.Config {
 }
 
 func loadFullConfig(path string) (bot.Config, error) {
-	return loadConfigInto(path, bot.DefaultConfig())
+	base := bot.DefaultConfig()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return base, err
+	}
+	var header struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return base, err
+	}
+	// Older reports omit false feature flags, so use the defaults of their version.
+	switch header.Version {
+	case "balanced-v8":
+		base = arena.FrozenBalancedV8Config()
+	case "balanced-v7":
+		base = arena.FrozenBalancedV7Config()
+	case "balanced-v6":
+		base = arena.FrozenBalancedV6Config()
+	case "balanced-v5":
+		base = arena.FrozenBalancedV5Config()
+	case "balanced-v4":
+		base = arena.FrozenBalancedV4Config()
+	case "balanced-v3":
+		base = arena.FrozenBalancedV3Config()
+	case "balanced-v2":
+		base = arena.FrozenBalancedV2Config()
+	}
+	return decodeConfig(data, base)
 }
 
 func loadConfigInto(path string, base bot.Config) (bot.Config, error) {
@@ -439,6 +585,14 @@ func loadConfigInto(path string, base bot.Config) (bot.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return base, err
+	}
+	return decodeConfig(data, base)
+}
+
+func decodeConfig(data []byte, base bot.Config) (bot.Config, error) {
+	if base.WinPolicy != nil {
+		policy := *base.WinPolicy
+		base.WinPolicy = &policy
 	}
 	if err := json.Unmarshal(data, &base); err != nil {
 		return base, err

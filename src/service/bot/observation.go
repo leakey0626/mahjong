@@ -20,10 +20,15 @@ func Observe(table *entity.Table, hand *entity.Hand, seat int) Observation {
 		observation.Deadline = hand.Deadline
 		observation.ActingSeat = hand.ActingSeat
 		observation.DealerSeat = hand.DealerSeat
+		observation.ExchangeDirection = hand.ExchangeDirection
+		if hand.Phase == constant.HandPhaseExchange {
+			observation.Deadline = hand.ExchangeDeadline
+		}
 		observation.WallRemaining = hand.Wall.Remaining()
 		observation.WinTiles = append([]entity.Tile{}, hand.WinTiles...)
 		observation.Wins = value.ProjectWins(hand, seat)
 		observation.Discards = copyDiscards(hand.Discards)
+		observation.DiscardHistory = observeDiscardHistory(hand.Actions)
 		if hand.LastDiscard != nil {
 			discard := *hand.LastDiscard
 			observation.LastDiscard = &discard
@@ -40,6 +45,9 @@ func Observe(table *entity.Table, hand *entity.Hand, seat int) Observation {
 	if player := hand.PlayerAt(seat); player != nil {
 		observation.UserId = player.UserId
 		observation.OwnTiles = append([]entity.Tile{}, player.Tiles...)
+		if hand.Phase != constant.HandPhaseExchange && len(player.ReceivedTiles) == constant.ExchangeTileCount {
+			observation.OwnSentTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
+		}
 		if player.LastDrawn != nil {
 			drawn := *player.LastDrawn
 			observation.OwnDrawn = &drawn
@@ -72,6 +80,18 @@ func Observe(table *entity.Table, hand *entity.Hand, seat int) Observation {
 	observation.Scores = value.ProjectScoreDeltas(hand)
 	observation.CurrentClaimWindow = observeClaimWindow(hand.ClaimWindow, seat)
 	return observation
+}
+
+func observeDiscardHistory(actions []entity.Action) []entity.Discard {
+	var history []entity.Discard
+	for _, action := range actions {
+		if action.Kind == constant.ActionKindDiscard {
+			history = append(history, entity.Discard{
+				Seat: action.Seat, Tile: action.Tile, TurnSeq: action.TurnSeq, At: action.At, Forced: action.Forced,
+			})
+		}
+	}
+	return history
 }
 
 func observeClaimWindow(window *entity.ClaimWindow, seat int) *ObservedClaimWindow {

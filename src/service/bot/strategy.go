@@ -55,6 +55,8 @@ func (e *Engine) Decide(ctx context.Context, observation Observation) (Decision,
 		deadline:    time.Now().Add(limit),
 	}
 	switch {
+	case observation.Phase == constant.HandPhaseExchange:
+		return session.decideExchange()
 	case observation.Phase == constant.HandPhaseDingque:
 		return session.decideDingque()
 	case observation.Phase == constant.HandPhasePlaying && observation.ActingSeat == observation.Seat:
@@ -88,6 +90,10 @@ func (s *decisionSession) decideDingque() (Decision, error) {
 
 func (s *decisionSession) chooseDingque() constant.Suit {
 	observation := s.observation
+	if s.engine.config.EnableShapeDingque {
+		suit, _ := s.bestOpeningSuit(observation.OwnTiles, true)
+		return suit
+	}
 	var counts [constant.SuitCount + 1]int
 	for _, tile := range observation.OwnTiles {
 		if tile.Suit.Valid() {
@@ -248,6 +254,9 @@ func (s *decisionSession) decideTurn() (Decision, error) {
 	observation := s.observation
 	for _, option := range observation.TurnOptions {
 		if option.Kind == constant.ClaimKindHu {
+			if continuation, ok := s.continueInsteadOfWin(option, nil); ok {
+				return continuation, nil
+			}
 			return Decision{Kind: TaskKindTurn, ClaimKind: constant.ClaimKindHu, Tile: option.Tile}, nil
 		}
 	}
@@ -257,6 +266,12 @@ func (s *decisionSession) decideTurn() (Decision, error) {
 	melds := observation.OwnMelds
 	options := s.discardOptions(observation, observation.OwnTiles, melds)
 	discard := s.pickDiscard(options)
+	stillDingque := observation.OwnHasDingque &&
+		hasDingqueTiles(observation.OwnDingqueSuit, observation.OwnTiles, melds)
+	canKong := !stillDingque && s.engine.config.EnableKongs
+	if decision, ok := s.endgameTurnAction(options, discard, canKong); ok {
+		return decision, nil
+	}
 	if chosen, ok := s.pimcChoose(observation, options); ok {
 		discard = chosen
 	}
@@ -269,9 +284,7 @@ func (s *decisionSession) decideTurn() (Decision, error) {
 	if !discard.tile.Valid() {
 		return Decision{}, ErrNoDecision
 	}
-	stillDingque := observation.OwnHasDingque &&
-		hasDingqueTiles(observation.OwnDingqueSuit, observation.OwnTiles, melds)
-	if stillDingque || !s.engine.config.EnableKongs {
+	if !canKong {
 		return Decision{Kind: TaskKindTurn, Tile: discard.tile}, nil
 	}
 	bestValue := discard.score
@@ -325,6 +338,9 @@ func (s *decisionSession) decideClaim() (Decision, error) {
 		}
 	}
 	if hu != nil {
+		if continuation, ok := s.continueInsteadOfWin(*hu, window); ok {
+			return continuation, nil
+		}
 		return Decision{Kind: TaskKindClaim, ClaimKind: constant.ClaimKindHu, Tile: window.Tile}, nil
 	}
 	pass := Decision{Kind: TaskKindClaim, ClaimKind: constant.ClaimKindPass, Tile: window.Tile}
@@ -337,6 +353,9 @@ func (s *decisionSession) decideClaim() (Decision, error) {
 	}
 	if pong == nil && kong == nil {
 		return pass, nil
+	}
+	if decision, ok := s.endgameClaimAction(pass, pong, kong); ok {
+		return decision, nil
 	}
 	passValue := s.handValue(observation, observation.OwnTiles, observation.OwnMelds)
 	preempt := 0.0
@@ -432,7 +451,7 @@ func (s *decisionSession) discardOptions(observation Observation, tiles []entity
 			if !ok {
 				continue
 			}
-			options[index].assessment.Ukeire = ukeireOf(remaining, melds, options[index].assessment, observation)
+			options[index].assessment.Ukeire = s.engine.ukeireOf(remaining, melds, options[index].assessment, observation)
 			var fan, multiplier int64
 			options[index].offense, fan, multiplier = s.offenseValue(
 				observation, remaining, melds, options[index].assessment)
@@ -575,10 +594,30 @@ func (s *decisionSession) offenseValue(
 	score := s.fullOffense(assessment)
 	var fan, multiplier int64
 	if assessment.Ting {
-		score += payer * s.waitPayoff(observation, tiles, melds, assessment.Waits, &fan, &multiplier)
+		if s.engine.config.EnableLiveWaitValue {
+			var waitScore float64
+			waitScore, fan, multiplier = s.engine.liveWaitValue(observation, tiles, melds, assessment.Waits)
+			score += waitScore
+		} else {
+			score += payer * s.waitPayoff(observation, tiles, melds, assessment.Waits, &fan, &multiplier)
+		}
 	}
-	score += payer * s.engine.config.FanPotentialWeight * fanPotential(
-		observation, tiles, melds, assessment, s.engine.config.FanPotentialMaxShanten)
+	var potential float64
+	if s.engine.config.EnablePatternTargets {
+		potential = s.engine.patternPotential(observation, tiles, melds, assessment)
+	} else {
+		potential = s.engine.fanPotential(observation, tiles, melds, assessment, s.engine.config.FanPotentialMaxShanten)
+	}
+	if discount := s.engine.config.Race.MeldPressureDiscount; discount > 0 && potential > 0 {
+		maxRivalMelds := 0
+		for seat, won := range observation.Won {
+			if seat != observation.Seat && !won {
+				maxRivalMelds = max(maxRivalMelds, len(observation.Melds[seat]))
+			}
+		}
+		potential *= 1 - discount*float64(min(maxRivalMelds, 3))/3
+	}
+	score += payer * s.engine.config.FanPotentialWeight * potential
 	return score, fan, multiplier
 }
 
@@ -726,6 +765,7 @@ func (s *decisionSession) pongValue(option entity.ClaimOption) (float64, bool) {
 		Tiles:    []entity.Tile{option.Tile, option.Tile, option.Tile},
 		FromSeat: option.FromSeat,
 	})
+	tempo := s.pongTempoBonus(option.FromSeat)
 	if s.engine.config.Claim.RebuildPostClaim {
 		post := postClaimObservation(observation, hand, melds, option)
 		session := *s
@@ -735,13 +775,32 @@ func (s *decisionSession) pongValue(option entity.ClaimOption) (float64, bool) {
 		if !best.tile.Valid() {
 			return 0, false
 		}
-		return best.score + s.engine.config.ClaimTempoBonus, true
+		return best.score + tempo, true
 	}
 	best := s.chooseDiscard(observation, hand, melds)
 	if !best.tile.Valid() {
 		return 0, false
 	}
-	return best.score + s.engine.config.ClaimTempoBonus, true
+	return best.score + tempo, true
+}
+
+func (s *decisionSession) pongTempoBonus(fromSeat int) float64 {
+	config, observation := s.engine.config, s.observation
+	bonus := config.ClaimTempoBonus
+	if config.Claim.SkippedDrawWeight == 0 || observation.WallRemaining <= 0 ||
+		fromSeat < 0 || fromSeat >= constant.SeatCount || observation.Seat < 0 ||
+		observation.Seat >= constant.SeatCount || fromSeat == observation.Seat {
+		return bonus
+	}
+
+	// Without the pong, intervening active players draw before our next turn.
+	skipped := 0
+	for seat := (fromSeat + 1) % constant.SeatCount; seat != observation.Seat; seat = (seat + 1) % constant.SeatCount {
+		if !observation.Won[seat] {
+			skipped++
+		}
+	}
+	return bonus + config.Claim.SkippedDrawWeight*float64(min(skipped, observation.WallRemaining))
 }
 
 func postClaimObservation(
@@ -870,6 +929,10 @@ func (s *decisionSession) postDrawOffense(
 	drawn entity.Tile,
 	afterKong bool,
 ) float64 {
+	trackDraw := s.engine.config.EnableLiveWaitValue || s.engine.config.EnablePatternTargets
+	if trackDraw {
+		observation = projectReplacementDraw(observation, tiles, melds, drawn)
+	}
 	if !observation.OwnHasDingque ||
 		!hasDingqueTiles(observation.OwnDingqueSuit, tiles, melds) {
 		if drawn.Valid() && canWinShape(tiles, len(melds)) {
@@ -877,6 +940,7 @@ func (s *decisionSession) postDrawOffense(
 				Tile:      drawn,
 				SelfDraw:  true,
 				AfterKong: afterKong,
+				LastTile:  trackDraw && observation.WallRemaining == 0,
 			})
 			if win != nil {
 				return float64(win.Multiplier) * float64(len(activeOpponents(observation)))
@@ -898,6 +962,19 @@ func (s *decisionSession) postDrawOffense(
 		return best
 	}
 	return s.continuedPostDrawOffense(observation, tiles, melds, afterKong)
+}
+
+func projectReplacementDraw(observation Observation, tiles []entity.Tile, melds []entity.Meld, drawn entity.Tile) Observation {
+	if window := observation.CurrentClaimWindow; window != nil && len(melds) > len(observation.OwnMelds) &&
+		window.FromSeat >= 0 && window.FromSeat < constant.SeatCount {
+		observation.Discards[window.FromSeat] = removeRiverTile(observation.Discards[window.FromSeat], window.Tile)
+	}
+	observation.OwnTiles = tiles
+	observation.OwnMelds = melds
+	observation.OwnDrawn = &drawn
+	observation.Melds[observation.Seat] = melds
+	observation.WallRemaining = max(0, observation.WallRemaining-1)
+	return observation
 }
 
 func (s *decisionSession) continuedPostDrawOffense(
@@ -950,7 +1027,7 @@ func (s *decisionSession) continuedPostDrawOffense(
 		assessment := candidates[index].assessment
 		score := candidates[index].score
 		if s.engine.config.Kong.FullContinuation {
-			assessment.Ukeire = ukeireOf(remaining, melds, assessment, observation)
+			assessment.Ukeire = s.engine.ukeireOf(remaining, melds, assessment, observation)
 			score, _, _ = s.offenseValue(observation, remaining, melds, assessment)
 		}
 		if sampler != nil {

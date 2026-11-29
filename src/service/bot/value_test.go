@@ -75,7 +75,26 @@ func TestWaitValueWeightsByRemainingCopies(t *testing.T) {
 	}
 }
 
-func TestFanPotentialRewardsNearPureHand(t *testing.T) {
+func TestLiveWaitValueSeparatesDeadWaitFromSettlement(t *testing.T) {
+	hand := concatTiles(
+		tilesOf(constant.SuitWan, 1, 1, 1, 1, 4, 4, 7, 7),
+		tilesOf(constant.SuitTiao, 2, 2, 5, 5, 8),
+	)
+	wait := tile(constant.SuitTiao, 8)
+	waits := []entity.Tile{wait}
+	observation := Observation{OwnTiles: hand, WallRemaining: 40}
+	engine := NewEngine(rule.NewSichuan(), DefaultConfig())
+	live, fan, _ := engine.liveWaitValue(observation, hand, nil, waits)
+	observation.Discards[1] = []entity.Tile{wait, wait, wait}
+	dead, deadFan, _ := engine.liveWaitValue(observation, hand, nil, waits)
+	observation.WallRemaining = 5
+	settlement, settlementFan, _ := engine.liveWaitValue(observation, hand, nil, waits)
+	if live <= 0 || dead != 0 || settlement <= 0 || deadFan != fan || settlementFan != fan {
+		t.Fatalf("live=%.2f dead=%.2f settlement=%.2f; fans %d, %d, %d", live, dead, settlement, fan, deadFan, settlementFan)
+	}
+}
+
+func TestOffenseValueScoresNearPureHand(t *testing.T) {
 	rules := rule.NewSichuan()
 	hand := concatTiles(tilesOf(constant.SuitWan, 2, 3, 4, 3, 4, 5, 6, 7, 8, 5, 5, 3, 7))
 	observation := Observation{
@@ -84,20 +103,20 @@ func TestFanPotentialRewardsNearPureHand(t *testing.T) {
 		WallRemaining: 40,
 		OwnTiles:      append([]entity.Tile{}, hand...),
 	}
-	engine := NewEngine(rules, DefaultConfig())
-	session := &decisionSession{engine: engine, observation: observation}
+	config := DefaultConfig()
+	config.EnablePatternTargets = false
+	config.FanPotentialWeight = 1
+	engine := NewEngine(rules, config)
 	assessment := engine.assess13(observation, hand, nil)
 	if assessment.Ting || assessment.Shanten < 1 || assessment.Shanten > 2 {
 		t.Fatalf("fixture shanten/ting = %d/%v, want one or two shanten", assessment.Shanten, assessment.Ting)
 	}
-	potential := fanPotential(observation, hand, nil, assessment, 2)
+	potential := engine.fanPotential(observation, hand, nil, assessment, config.FanPotentialMaxShanten)
 	if potential <= 0 {
 		t.Fatalf("near pure hand potential = %v, want positive", potential)
 	}
 
-	config := DefaultConfig()
-	config.FanPotentialWeight = 1
-	session = &decisionSession{engine: NewEngine(rules, config), observation: observation}
+	session := &decisionSession{engine: engine, observation: observation}
 	base := session.fullOffense(assessment)
 	score, _, _ := session.offenseValue(observation, hand, nil, assessment)
 	if math.Abs(score-(base+potential)) > 1e-9 {
@@ -109,6 +128,15 @@ func TestFanPotentialRewardsNearPureHand(t *testing.T) {
 	score, _, _ = session.offenseValue(observation, hand, nil, assessment)
 	if score != base {
 		t.Fatalf("weight zero offense = %v, want %v", score, base)
+	}
+
+	engine = NewEngine(rules, DefaultConfig())
+	session = &decisionSession{engine: engine, observation: observation}
+	target := engine.patternPotential(observation, hand, nil, assessment)
+	score, _, _ = session.offenseValue(observation, hand, nil, assessment)
+	want := base + engine.config.FanPotentialWeight*target
+	if target <= 0 || math.Abs(score-want) > 1e-9 {
+		t.Fatalf("production offense = %v, want %v", score, want)
 	}
 }
 
@@ -129,7 +157,7 @@ func TestFanPotentialSkipsTingAndDistantHands(t *testing.T) {
 	if !assessment.Ting {
 		t.Fatalf("fixture not ting")
 	}
-	if potential := fanPotential(observation, tingHand, nil, assessment, 2); potential != 0 {
+	if potential := (&Engine{}).fanPotential(observation, tingHand, nil, assessment, 2); potential != 0 {
 		t.Fatalf("ting potential = %v, want 0", potential)
 	}
 
@@ -144,12 +172,12 @@ func TestFanPotentialSkipsTingAndDistantHands(t *testing.T) {
 	if assessment.Ting || assessment.Shanten <= 2 {
 		t.Fatalf("distant shanten = %d, want above two", assessment.Shanten)
 	}
-	if potential := fanPotential(observation, distant, nil, assessment, 2); potential != 0 {
+	if potential := (&Engine{}).fanPotential(observation, distant, nil, assessment, 2); potential != 0 {
 		t.Fatalf("distant potential = %v, want 0", potential)
 	}
 }
 
-func TestHandValueAndPongUseOffenseModel(t *testing.T) {
+func TestHandValueAndPongUseLegacyFanPotential(t *testing.T) {
 	rules := rule.NewSichuan()
 	hand := concatTiles(tilesOf(constant.SuitWan, 2, 3, 4, 3, 4, 5, 6, 7, 8, 5, 5, 3, 7))
 	observation := Observation{
@@ -159,12 +187,13 @@ func TestHandValueAndPongUseOffenseModel(t *testing.T) {
 		OwnTiles:      append([]entity.Tile{}, hand...),
 	}
 	legacyConfig := DefaultConfig()
+	legacyConfig.EnablePatternTargets = false
 	legacyConfig.FanPotentialWeight = 0
 	legacy := &decisionSession{engine: NewEngine(rules, legacyConfig), observation: observation}
 	assessment := legacy.engine.assess13(observation, hand, nil)
 	legacyValue := legacy.fullOffense(assessment)
 
-	config := DefaultConfig()
+	config := legacyConfig
 	config.FanPotentialWeight = 1
 	session := &decisionSession{engine: NewEngine(rules, config), observation: observation}
 	if got := session.handValue(observation, hand, nil); got <= legacyValue {
