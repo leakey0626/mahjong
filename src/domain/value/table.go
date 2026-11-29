@@ -14,6 +14,17 @@ type TableSummary struct {
 	HostSeat      int
 	HostUserId    int64
 	CreatedAt     int64
+	Joinable      bool
+	Players       []TablePlayerSummary
+}
+
+// TablePlayerSummary 是房间列表中某个已占座位的公开资料。
+type TablePlayerSummary struct {
+	SeatIndex int
+	UserId    int64
+	Nickname  string
+	Avatar    string
+	IsBot     bool
 }
 
 // CreateTableOptions 是开桌参数。
@@ -27,7 +38,7 @@ type ViewQueryParam struct {
 	TableId       string
 	SinceSeq      int64
 	Snapshot      bool
-	SpectatorSeat *int // -1 selects the first occupied seat.
+	SpectatorSeat *int // -1 selects a random occupied seat.
 }
 
 // TableEndView 是牌桌关闭后保留一段时间的墓碑视图。

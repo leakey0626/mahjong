@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -66,15 +67,15 @@ func (p *Projector) projectSnapshot(
 	if viewerSeat < 0 && !closed && len(requestedSeat) > 0 && requestedSeat[0] != nil {
 		seat := *requestedSeat[0]
 		if !table.SeatAt(seat).Occupied() {
-			seat = table.HostSeat
-			if !table.SeatAt(seat).Occupied() {
-				seat = -1
-				for index, candidate := range table.Seats {
-					if candidate.Occupied() {
-						seat = index
-						break
-					}
+			seat = -1
+			occupied := make([]int, 0, constant.SeatCount)
+			for index, candidate := range table.Seats {
+				if candidate.Occupied() {
+					occupied = append(occupied, index)
 				}
+			}
+			if len(occupied) > 0 {
+				seat = occupied[rand.IntN(len(occupied))]
 			}
 		}
 		if seat >= 0 {
@@ -195,8 +196,10 @@ func (p *Projector) projectHand(
 	if cardsSeat >= 0 {
 		if player := current.PlayerAt(cardsSeat); player != nil {
 			view.MyTiles = append([]entity.Tile{}, player.Tiles...)
-			view.MyExchangeTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
-			view.MyReceivedTiles = append([]entity.Tile(nil), player.ReceivedTiles...)
+			if cardsSeat == viewerSeat {
+				view.MyExchangeTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
+				view.MyReceivedTiles = append([]entity.Tile(nil), player.ReceivedTiles...)
+			}
 			if player.LastDrawn != nil {
 				drawn := *player.LastDrawn
 				view.MyDrawnTile = &drawn
@@ -364,22 +367,7 @@ func (p *Projector) withUsers(ctx context.Context, view *value.TableView) *value
 			add(player.UserId, player.IsBot)
 		}
 	}
-	if len(ids) == 0 {
-		return view
-	}
-
-	loadCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	users, err := p.loadUsers(loadCtx, ids)
-	cancel()
-	if err != nil || users == nil {
-		p.usersMu.RLock()
-		users = p.users
-		p.usersMu.RUnlock()
-	} else {
-		p.usersMu.Lock()
-		p.users = users
-		p.usersMu.Unlock()
-	}
+	users := p.humanProfiles(ctx, ids)
 	if len(users) == 0 {
 		return view
 	}
@@ -404,6 +392,24 @@ func (p *Projector) withUsers(ctx context.Context, view *value.TableView) *value
 		result.Hand = &hand
 	}
 	return &result
+}
+
+func (p *Projector) humanProfiles(ctx context.Context, ids []int64) map[int64]*entity.User {
+	if len(ids) == 0 || p.loadUsers == nil {
+		return nil
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	users, err := p.loadUsers(loadCtx, ids)
+	cancel()
+	if err != nil || users == nil {
+		p.usersMu.RLock()
+		defer p.usersMu.RUnlock()
+		return p.users
+	}
+	p.usersMu.Lock()
+	p.users = users
+	p.usersMu.Unlock()
+	return users
 }
 
 func (p *Projector) identity(userId int64, isBot bool, users map[int64]*entity.User) (string, string) {

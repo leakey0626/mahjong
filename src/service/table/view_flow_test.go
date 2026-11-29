@@ -8,6 +8,7 @@ import (
 
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
+	"mahjong/src/kit/status_code"
 )
 
 func TestManagerViewForwardsSpectatorPerspective(t *testing.T) {
@@ -28,6 +29,26 @@ func TestManagerViewForwardsSpectatorPerspective(t *testing.T) {
 	requireNoError(t, err)
 	if player.MySeat != 0 || player.SpectatorSeat != nil {
 		t.Fatalf("seated player must retain their own perspective: %+v", player)
+	}
+	_, err = submitManager(t, manager, 200, created.TableId, 1, &value.StartHandCommand{})
+	requireCode(t, err, status_code.SeatNotFound)
+	_, err = submitManager(t, manager, 100, created.TableId, 1, &value.RemoveBotCommand{SeatIndex: botSeat})
+	requireNoError(t, err)
+	watcher, err = manager.View(ctx, value.ViewQueryParam{
+		UserId: 200, TableId: created.TableId, SpectatorSeat: &botSeat,
+	})
+	requireNoError(t, err)
+	if watcher.SpectatorSeat == nil || *watcher.SpectatorSeat == botSeat || watcher.Seats[*watcher.SpectatorSeat].UserId == 0 {
+		t.Fatalf("spectator must move to an occupied seat when their selected seat empties: %+v", watcher)
+	}
+	_, err = submitManager(t, manager, 100, created.TableId, 2, &value.LeaveSeatCommand{})
+	requireNoError(t, err)
+	watcher, err = manager.View(ctx, value.ViewQueryParam{
+		UserId: 200, TableId: created.TableId, SpectatorSeat: &botSeat,
+	})
+	requireNoError(t, err)
+	if !watcher.TableEnded || watcher.MySeat != -1 || watcher.SpectatorSeat != nil || watcher.Hand != nil {
+		t.Fatalf("spectator must receive the closed room status after the last player leaves: %+v", watcher)
 	}
 }
 

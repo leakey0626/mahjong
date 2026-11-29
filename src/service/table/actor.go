@@ -303,20 +303,32 @@ func (a *Actor) Run(ctx context.Context) {
 // Meta 返回牌桌摘要，仅用于管理器在 actor 内同步。
 func (a *Actor) Meta() Meta {
 	meta := Meta{
-		TableId:    a.table.Id,
-		Status:     a.table.Status,
-		SeatCount:  a.table.OccupiedCount(),
-		HumanCount: a.table.HumanCount(),
-		HostSeat:   a.table.HostSeat,
-		HostUserId: a.table.HostUserId,
-		CreatedAt:  a.table.CreatedAt,
+		TableSummary: value.TableSummary{
+			TableId:    a.table.Id,
+			Status:     a.table.Status,
+			HostSeat:   a.table.HostSeat,
+			HostUserId: a.table.HostUserId,
+			CreatedAt:  a.table.CreatedAt,
+		},
+		closing: a.table.Closing,
 	}
-	for seat := 0; seat < constant.SeatCount; seat++ {
-		current := a.table.Seats[seat]
-		if current.Occupied() && current.IsBot {
+	for seat, current := range a.table.Seats {
+		if !current.Occupied() {
+			continue
+		}
+		meta.players[meta.SeatCount] = value.TablePlayerSummary{
+			SeatIndex: seat,
+			UserId:    current.UserId,
+			IsBot:     current.IsBot,
+		}
+		meta.SeatCount++
+		if current.IsBot {
 			meta.BotCount++
+		} else {
+			meta.HumanCount++
 		}
 	}
+	meta.Joinable = !meta.closing && !a.handActive() && meta.SeatCount < constant.SeatCount
 	if current := a.table.Hand; current != nil {
 		meta.Phase = current.Phase
 		meta.WallRemaining = current.Wall.Remaining()
@@ -488,7 +500,7 @@ func (a *Actor) project(_ context.Context, viewerId int64, sinceSeq int64, now i
 		spectatorSeat...,
 	)
 	view.AvatarGiftCooldownMS = a.avatarGiftCooldownMS(viewerId)
-	if viewerId > 0 && viewerId < constant.BotUserIDBase {
+	if view.MySeat >= 0 && viewerId < constant.BotUserIDBase {
 		a.lastSeenSeq[viewerId] = view.Seq
 	}
 	return view

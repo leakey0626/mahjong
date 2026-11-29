@@ -462,6 +462,13 @@ func TestListTablesEndpoint(t *testing.T) {
 			HostSeat:      0,
 			HostUserId:    7,
 			CreatedAt:     100,
+			Players: []value.TablePlayerSummary{
+				{SeatIndex: 0, UserId: 7, Nickname: "bob", Avatar: "portrait"},
+				{SeatIndex: 1, UserId: 42, Nickname: "bot", Avatar: "bot-portrait", IsBot: true},
+			},
+		}, {
+			TableId:  "t2",
+			Joinable: true,
 		}}, nil
 	}}
 	handler, store := newTestHandler(Deps{Tables: tables})
@@ -471,8 +478,14 @@ func TestListTablesEndpoint(t *testing.T) {
 	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.ListTables)), req)
 	requireBaseCode(t, env, status_code.Success)
 	resp := decodeResponse[httpapi.ListTablesResponse](t, rec)
-	if len(resp.Tables) != 1 || resp.Tables[0].TableId != "t1" || resp.Tables[0].BotCount != 2 || resp.Tables[0].WallRemaining != 30 {
+	if len(resp.Tables) != 2 || resp.Tables[0].TableId != "t1" || resp.Tables[0].BotCount != 2 ||
+		resp.Tables[0].WallRemaining != 30 || resp.Tables[0].Joinable || !resp.Tables[1].Joinable {
 		t.Fatalf("tables = %+v", resp.Tables)
+	}
+	players := resp.Tables[0].Players
+	if len(players) != 2 || players[0] != (httpapi.TablePlayerSummaryDTO{SeatIndex: 0, UserId: 7, Nickname: "bob", Avatar: "portrait"}) ||
+		players[1] != (httpapi.TablePlayerSummaryDTO{SeatIndex: 1, UserId: 42, Nickname: "bot", Avatar: "bot-portrait", IsBot: true}) {
+		t.Fatalf("players = %+v", players)
 	}
 }
 

@@ -3,6 +3,7 @@ package table
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -33,6 +34,7 @@ type endedRecord struct {
 type Manager struct {
 	mu             sync.Mutex
 	deps           Deps
+	lobbyProjector *Projector
 	maxTables      int
 	now            func() int64
 	ctx            context.Context
@@ -54,15 +56,16 @@ func NewManager(deps Deps, maxTables int) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
-		deps:        deps,
-		maxTables:   maxTables,
-		now:         deps.Now,
-		lastTableId: deps.TableIdFloor,
-		ctx:         ctx,
-		cancel:      cancel,
-		rooms:       make(map[string]*room),
-		userIndex:   make(map[int64]*seatRef),
-		ended:       make(map[string]*endedRecord),
+		deps:           deps,
+		lobbyProjector: NewProjector(deps.LoadUsers, deps.BotProfiles),
+		maxTables:      maxTables,
+		now:            deps.Now,
+		lastTableId:    deps.TableIdFloor,
+		ctx:            ctx,
+		cancel:         cancel,
+		rooms:          make(map[string]*room),
+		userIndex:      make(map[int64]*seatRef),
+		ended:          make(map[string]*endedRecord),
 	}
 }
 
@@ -364,16 +367,33 @@ func (m *Manager) List(ctx context.Context, userId int64) ([]value.TableSummary,
 		return nil, status_code.RequestCanceled.ToError("manager stopped")
 	}
 	m.sweepEndedLocked(now)
-	rooms := make([]*room, 0, len(m.rooms))
+	rooms := make([]*Meta, 0, len(m.rooms))
 	for _, currentRoom := range m.rooms {
-		rooms = append(rooms, currentRoom)
+		if meta := currentRoom.meta.Load(); meta != nil && !meta.closing {
+			rooms = append(rooms, meta)
+		}
 	}
 	m.mu.Unlock()
 
 	result := make([]value.TableSummary, 0, len(rooms))
-	for _, currentRoom := range rooms {
-		if meta := currentRoom.meta.Load(); meta != nil {
-			result = append(result, *meta)
+	ids := make([]int64, 0, len(rooms))
+	seen := make(map[int64]bool)
+	for _, meta := range rooms {
+		summary := meta.TableSummary
+		summary.Players = slices.Clone(meta.players[:meta.SeatCount])
+		result = append(result, summary)
+		for _, player := range summary.Players {
+			if !player.IsBot && !seen[player.UserId] {
+				seen[player.UserId] = true
+				ids = append(ids, player.UserId)
+			}
+		}
+	}
+	users := m.lobbyProjector.humanProfiles(ctx, ids)
+	for _, summary := range result {
+		for i := range summary.Players {
+			player := &summary.Players[i]
+			player.Nickname, player.Avatar = m.lobbyProjector.identity(player.UserId, player.IsBot, users)
 		}
 	}
 	sort.Slice(result, func(i int, j int) bool {

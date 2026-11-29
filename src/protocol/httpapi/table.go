@@ -7,16 +7,27 @@ type CreateTableRequest struct {
 
 // TableSummaryDTO 是牌桌列表中的一项。
 type TableSummaryDTO struct {
-	TableId       string `json:"table_id"`
-	Status        int64  `json:"status"`
-	Phase         int64  `json:"phase"`
-	SeatCount     int    `json:"seat_count"`
-	HumanCount    int    `json:"human_count"`
-	BotCount      int    `json:"bot_count"`
-	WallRemaining int    `json:"wall_remaining"`
-	HostSeat      int    `json:"host_seat"`
-	HostUserId    int64  `json:"host_user_id"`
-	CreatedAt     int64  `json:"created_at"`
+	TableId       string                  `json:"table_id"`
+	Status        int64                   `json:"status"`
+	Phase         int64                   `json:"phase"`
+	SeatCount     int                     `json:"seat_count"`
+	HumanCount    int                     `json:"human_count"`
+	BotCount      int                     `json:"bot_count"`
+	WallRemaining int                     `json:"wall_remaining"`
+	HostSeat      int                     `json:"host_seat"`
+	HostUserId    int64                   `json:"host_user_id"`
+	CreatedAt     int64                   `json:"created_at"`
+	Joinable      bool                    `json:"joinable"`
+	Players       []TablePlayerSummaryDTO `json:"players"`
+}
+
+// TablePlayerSummaryDTO 是房间列表中的座位玩家资料。
+type TablePlayerSummaryDTO struct {
+	SeatIndex int    `json:"seat_index"`
+	UserId    int64  `json:"user_id"`
+	Nickname  string `json:"nickname"`
+	Avatar    string `json:"avatar"`
+	IsBot     bool   `json:"is_bot"`
 }
 
 // CreateTableResponse 是开桌响应。

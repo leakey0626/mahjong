@@ -10,6 +10,16 @@ import (
 func ToTableSummaryList(summaries []value.TableSummary) []httpapi.TableSummaryDTO {
 	result := make([]httpapi.TableSummaryDTO, 0, len(summaries))
 	for _, summary := range summaries {
+		players := make([]httpapi.TablePlayerSummaryDTO, 0, len(summary.Players))
+		for _, player := range summary.Players {
+			players = append(players, httpapi.TablePlayerSummaryDTO{
+				SeatIndex: player.SeatIndex,
+				UserId:    player.UserId,
+				Nickname:  player.Nickname,
+				Avatar:    player.Avatar,
+				IsBot:     player.IsBot,
+			})
+		}
 		result = append(result, httpapi.TableSummaryDTO{
 			TableId:       summary.TableId,
 			Status:        int64(summary.Status),
@@ -21,6 +31,8 @@ func ToTableSummaryList(summaries []value.TableSummary) []httpapi.TableSummaryDT
 			HostSeat:      summary.HostSeat,
 			HostUserId:    summary.HostUserId,
 			CreatedAt:     summary.CreatedAt,
+			Joinable:      summary.Joinable,
+			Players:       players,
 		})
 	}
 	return result

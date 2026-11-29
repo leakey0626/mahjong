@@ -229,6 +229,7 @@ func (a *Actor) releaseSeat(ctx context.Context, seatIndex int, now int64) Error
 		a.table.Seats[seatIndex] = nil
 		delete(a.sequences, userId)
 		delete(a.results, userId)
+		delete(a.lastSeenSeq, userId)
 		delete(a.pendingSince, seatIndex)
 		return nil
 	}
@@ -242,6 +243,7 @@ func (a *Actor) releaseSeat(ctx context.Context, seatIndex int, now int64) Error
 	a.table.Seats[seatIndex] = nil
 	delete(a.sequences, userId)
 	delete(a.results, userId)
+	delete(a.lastSeenSeq, userId)
 	delete(a.pendingSince, seatIndex)
 	a.Emit(constant.EventKindPlayerLeft, &value.PlayerLeftEvent{
 		SeatIndex: seatIndex,
@@ -306,6 +308,7 @@ func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 	}
 	a.table.Closing = true
 	a.closeRetryAt = now + releaseRetryDelaySeconds
+	a.syncMeta()
 	if current := a.table.Hand; current != nil && current.Phase != constant.HandPhaseEnded {
 		if _, err := a.settle.Settle(a.table, constant.HandEndReasonTableClosed, now, a); err != nil {
 			log.CtxErrorFmt(ctx, "settle table %s on close: %v", a.table.Id, err)

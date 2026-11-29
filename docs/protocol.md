@@ -133,14 +133,15 @@
 
 ### GET /tables
 
-需鉴权。返回 `{base_resp, tables:[...]}`，全部牌桌摘要：
+需鉴权。返回 `{base_resp, tables:[...]}`。`joinable` 表示牌桌当前可接受入座，`players` 按座位号列出所有占用席位及玩家资料。收桌中的牌桌从列表移除。
 
 ```json
 {
-  "table_id": "t1", "status": 2, "phase": 2,
-  "seat_count": 4, "human_count": 2, "bot_count": 2,
-  "wall_remaining": 30, "host_seat": 0, "host_user_id": 7,
-  "created_at": 1700000000
+  "table_id": "1", "status": 1, "phase": 0,
+  "seat_count": 1, "human_count": 1, "bot_count": 0,
+  "wall_remaining": 0, "host_seat": 0, "host_user_id": 7,
+  "created_at": 1700000000, "joinable": true,
+  "players": [{"seat_index": 0, "user_id": 7, "nickname": "小明", "avatar": "2", "is_bot": false}]
 }
 ```
 
@@ -221,8 +222,8 @@
 
 ### 观战、掷骰和头像互动
 
-- 数字桌号从 1 递增，同一数据库重启后续号。重启前的牌桌及其邀请会失效。
-- `GET /view` 可附 `spectatorSeat=auto` 或座位号 `0–3`。未入座时返回 `spectator_seat_index`，并在 `hand.my_tiles` 提供该席位手牌。视角座位空出时回到房主座位。操作选项和倒计时仍仅属于在座本人。
+- 数字桌号从 1 递增，同一数据库重启后续号。重启前的牌桌会失效。
+- `GET /view` 可附 `spectatorSeat=auto` 或座位号 `0–3`。`auto` 和已空出的座位会随机选一个在座玩家。观战端用返回的 `spectator_seat_index` 继续轮询以锁定视角，切换时传入目标座位。`hand.my_tiles` 提供当前视角的手牌。操作选项、操作倒计时和换牌明细仅属于在座本人。
 - 掷骰时 `prehand.rolling` 表示骰子正在转动。`animation_remaining_ms` 是当前转动或结果停留的剩余毫秒数。收桌期间视图可带 `table_closing`，完成后返回 `table_ended`。
 - `POST /commands` 的 `kind=13` 接收 `interaction_kind`。快捷回复用 `greet`、`thanks`、`goodbye`、`praise`、`wow`、`mistake`、`advice`、`criticism` 或 `threat`。砸蛋和送花用 `egg` 或 `flower`，并提供另一座位玩家的 `target_user_id`。每个发送者的两种礼物共用 5 秒冷却。
 - 互动通过 `kind=8` 事件发给桌内观察者，保留 4 秒。载荷包括 `interaction_kind`、`source_user_id`、`target_user_id` 和 `occurred_at_ms`，快捷回复另带 `text`。视图的 `avatar_gift_cooldown_ms` 提供当前查看者剩余冷却时间。
@@ -326,12 +327,12 @@
 
 ## 8. 轮询循环（与 tex-fe 对齐）
 
-1. 登录/注册响应里已带一次 `view`。
-2. 每 650ms 调 `GET /view?userId=<uid>&sinceSeq=<上次 view.seq>`；页面隐藏时降到 2.5s，失败后 1.8s 重试。
+1. 登录后展示 `GET /tables` 返回的房间列表。开桌用 `POST /tables`，从列表加入用 `kind=1`，观战用指定桌号和 `spectatorSeat=auto` 请求视图。
+2. 桌内用 `GET /view?tableId=<桌号>&sinceSeq=<上次 view.seq>` 轮询。观战时附上当前视角的座位号。
 3. 成功则用新视图整体覆盖本地状态，并更新 `sinceSeq`。
 4. 若 `view.seq < sinceSeq`（服务端重启/换桌）或请求持续失败后恢复，用 `sinceSeq=0` 或 `snapshot=1` 全量重建。
 5. 命令：`POST /commands`，`seq = view.next_command_seq`；无论成功失败，随后立即请求一次 `/view`（`result.view` 可作为即时覆盖）。
-6. 收桌：看到 `table_ended=true` 后，用原 `table_id` 再取一次最终视图展示结算，然后切回不带 `table_id` 的大厅轮询。
+6. 最后一位真人离座后自动收桌。观战端收到 `table_ended=true` 或 `20015` 时回到大厅，入座玩家仍可使用最终视图展示结算。
 
 ## 9. 结算与积分
 

@@ -274,7 +274,7 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | GET | `/me/avatar` | 读取当前账号头像 |
 | PUT | `/me/avatar` | 以 `{avatar}` 保存 0–8 中的一个头像编号 |
 | POST | `/tables` | `{bot_count 0..3}`，开桌并让本人坐 0 号位 |
-| GET | `/tables` | 牌桌摘要列表 |
+| GET | `/tables` | 大厅房间列表，包含入座状态及在座玩家的昵称与头像 |
 | GET | `/system-bots` | 系统机器人档案列表 |
 | POST | `/commands` | 牌桌命令，见下 |
 | GET | `/view?tableId=&sinceSeq=&snapshot=&spectatorSeat=` | 当前/指定牌桌视图与增量事件 |

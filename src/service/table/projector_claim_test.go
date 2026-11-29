@@ -42,9 +42,11 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		}},
 		Players: map[int]*entity.HandPlayer{
 			0: {
-				UserId: 100,
-				Tiles:  []entity.Tile{claimTile(constant.SuitWan, 1), claimTile(constant.SuitWan, 2), claimTile(constant.SuitWan, 3)},
-				Melds:  []entity.Meld{{Kind: constant.MeldKindKongConcealed, Tiles: []entity.Tile{claimTile(constant.SuitTong, 9), claimTile(constant.SuitTong, 9), claimTile(constant.SuitTong, 9), claimTile(constant.SuitTong, 9)}, FromSeat: -1}},
+				UserId:        100,
+				Tiles:         []entity.Tile{claimTile(constant.SuitWan, 1), claimTile(constant.SuitWan, 2), claimTile(constant.SuitWan, 3)},
+				ExchangeTiles: []entity.Tile{claimTile(constant.SuitTiao, 3)},
+				ReceivedTiles: []entity.Tile{claimTile(constant.SuitWan, 3)},
+				Melds:         []entity.Meld{{Kind: constant.MeldKindKongConcealed, Tiles: []entity.Tile{claimTile(constant.SuitTong, 9), claimTile(constant.SuitTong, 9), claimTile(constant.SuitTong, 9), claimTile(constant.SuitTong, 9)}, FromSeat: -1}},
 			},
 			1: {
 				UserId: 101,
@@ -116,9 +118,19 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 
 	auto := -1
 	watcher := projector.projectSnapshot(table, 999, 1, 1, 1000, false, nil, nil, turnEvents, &auto)
-	if watcher.MySeat != -1 || watcher.SpectatorSeat == nil || *watcher.SpectatorSeat != 0 ||
-		!slices.Equal(watcher.Hand.MyTiles, hand.Players[0].Tiles) || len(watcher.Hand.TurnOptions) != 0 || watcher.Hand.Deadline != 0 {
-		t.Fatalf("default spectator perspective or permissions are incorrect: %+v", watcher)
+	if watcher.MySeat != -1 || watcher.SpectatorSeat == nil {
+		t.Fatalf("automatic spectator perspective missing: %+v", watcher)
+	}
+	selected := hand.PlayerAt(*watcher.SpectatorSeat)
+	if selected == nil || !slices.Equal(watcher.Hand.MyTiles, selected.Tiles) {
+		t.Fatalf("automatic spectator perspective did not show the selected hand: %+v", watcher.Hand)
+	}
+	hostSeat := 0
+	watcher = projector.projectSnapshot(table, 999, 1, 1, 1000, false, nil, nil, turnEvents, &hostSeat)
+	if len(watcher.Hand.TurnOptions) != 0 || watcher.Hand.Deadline != 0 ||
+		len(watcher.Hand.MyExchangeTiles) != 0 || len(watcher.Hand.MyReceivedTiles) != 0 ||
+		len(watcher.Hand.Players[1].Melds) != 1 || !slices.Equal(watcher.Hand.MyTiles, hand.Players[0].Tiles) {
+		t.Fatalf("spectator did not receive only the selected hand and public information: %+v", watcher.Hand)
 	}
 	switchTo := 1
 	watcher = projector.projectSnapshot(table, 999, 1, 1, 1000, false, nil, nil, turnEvents, &switchTo)
@@ -126,7 +138,8 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 		t.Fatalf("spectator did not switch to the occupied seat: %+v", watcher)
 	}
 	owner := projector.projectSnapshot(table, 100, 1, 1, 1000, false, nil, nil, turnEvents, &switchTo)
-	if owner.MySeat != 0 || owner.SpectatorSeat != nil || !slices.Equal(owner.Hand.MyTiles, hand.Players[0].Tiles) {
+	if owner.MySeat != 0 || owner.SpectatorSeat != nil || !slices.Equal(owner.Hand.MyTiles, hand.Players[0].Tiles) ||
+		!slices.Equal(owner.Hand.MyExchangeTiles, hand.Players[0].ExchangeTiles) || !slices.Equal(owner.Hand.MyReceivedTiles, hand.Players[0].ReceivedTiles) {
 		t.Fatalf("seated player could switch away from their own hand: %+v", owner)
 	}
 
