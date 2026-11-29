@@ -8,6 +8,7 @@ import (
 
 func TestIdentities(t *testing.T) {
 	want := []string{"团子", "猫咪", "鹅"}
+	avatars := []string{"golden-dog", "telescope-cat", "pointing-penguin"}
 	identities := Identities()
 	if len(identities) != len(want) {
 		t.Fatalf("identities = %d, want %d", len(identities), len(want))
@@ -15,6 +16,9 @@ func TestIdentities(t *testing.T) {
 	for index, bot := range identities {
 		if bot.Name != want[index] {
 			t.Fatalf("bot %d name = %q, want %q", bot.BotID, bot.Name, want[index])
+		}
+		if bot.Avatar != avatars[index] {
+			t.Fatalf("bot %d avatar = %q, want %q", bot.BotID, bot.Avatar, avatars[index])
 		}
 		if bot.BotID != int64(index+1) {
 			t.Fatalf("bot %d has id %d", index, bot.BotID)

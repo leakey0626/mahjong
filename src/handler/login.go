@@ -46,6 +46,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.UserId = result.UserId
 	resp.Token = result.Token
+	resp.Avatar = result.Avatar
 	resp.View = converter.ToTableView(result.Table)
 	h.writeResponse(w, r, resp)
 }

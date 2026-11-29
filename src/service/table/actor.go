@@ -308,6 +308,12 @@ func (a *Actor) Emit(kind constant.EventKind, payload value.EventPayload) {
 		a.endedSettlement = ended.Settlement
 	}
 	event := a.bus.Publish(kind, payload, a.deps.Now())
+	if pending, ok := payload.(*value.PlayerPendingLeaveEvent); ok {
+		if seat := a.table.SeatAt(pending.SeatIndex); seat != nil && seat.IsBot {
+			// A bot keeps its current hand actions until settlement.
+			return
+		}
+	}
 	a.stateSeq = event.Seq
 }
 
@@ -415,7 +421,7 @@ func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) 
 	case *value.AddBotCommand:
 		return a.handleAddBot(command.UserId, payload, now)
 	case *value.RemoveBotCommand:
-		return a.handleRemoveBot(command.UserId, payload, now)
+		return a.handleRemoveBot(ctx, command.UserId, payload, now)
 	case *value.ClaimCommand:
 		return a.handleClaim(command.UserId, payload, now)
 	case *value.PassCommand:

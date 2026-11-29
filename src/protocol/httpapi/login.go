@@ -21,11 +21,28 @@ type LoginResponse struct {
 	BaseResp *BaseResp     `json:"base_resp"`
 	UserId   int64         `json:"user_id"`
 	Token    string        `json:"token"`
+	Avatar   string        `json:"avatar"`
 	View     *TableViewDTO `json:"view,omitempty"`
 }
 
 // GetBaseResp 返回响应信封。
 func (r *LoginResponse) GetBaseResp() *BaseResp {
+	return r.BaseResp
+}
+
+// UpdateAvatarRequest 是头像更新请求；用指针区分首个头像与缺失字段。
+type UpdateAvatarRequest struct {
+	Avatar *int `json:"avatar"`
+}
+
+// AvatarResponse 是当前账号保存的头像。
+type AvatarResponse struct {
+	BaseResp *BaseResp `json:"base_resp"`
+	Avatar   string    `json:"avatar"`
+}
+
+// GetBaseResp 返回响应信封。
+func (r *AvatarResponse) GetBaseResp() *BaseResp {
 	return r.BaseResp
 }
 

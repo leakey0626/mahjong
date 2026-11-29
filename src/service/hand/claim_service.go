@@ -105,7 +105,7 @@ func (a *ActionService) AutoPassInactive(table *entity.Table, now int64, emit Em
 	return a.AutoPassInactiveSeats(table, now, emit, true)
 }
 
-// AutoPassInactiveSeats 自动过牌；includeBots 为 false 时只处理待离开座位，机器人留给调用方决策。
+// AutoPassInactiveSeats 自动过牌；includeBots 为 false 时只处理待离开的真人座位。
 func (a *ActionService) AutoPassInactiveSeats(table *entity.Table, now int64, emit Emitter, includeBots bool) Error {
 	if table == nil || table.Hand == nil {
 		return nil
@@ -630,10 +630,10 @@ func inactiveSeat(table *entity.Table, seat int, includeBots bool) bool {
 	if current == nil {
 		return false
 	}
-	if current.PendingLeave {
-		return true
+	if current.IsBot {
+		return includeBots
 	}
-	return includeBots && current.IsBot
+	return current.PendingLeave
 }
 
 func countTileInTiles(tiles []entity.Tile, target entity.Tile) int {

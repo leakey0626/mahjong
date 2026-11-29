@@ -16,6 +16,7 @@ func TestSichuanAutoPassInactiveSeatsRespectsBots(t *testing.T) {
 	})
 	f.table.Seats[1].IsBot = true
 	f.startHand(t, "hand-1", testNow)
+	f.table.Seats[1].PendingLeave = true
 	f.dingqueAll(t, testNow, constant.SuitTong)
 	current := f.table.Hand
 

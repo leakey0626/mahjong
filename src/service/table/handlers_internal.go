@@ -132,7 +132,9 @@ func (a *Actor) markPendingLeave(ctx context.Context, seatIndex int, now int64) 
 		return
 	}
 	current.PendingLeave = true
-	a.pendingSince[seatIndex] = now
+	if !current.IsBot {
+		a.pendingSince[seatIndex] = now
+	}
 	wasHost := a.table.HostSeat == seatIndex
 	a.Emit(constant.EventKindPlayerPendingLeave, &value.PlayerPendingLeaveEvent{
 		SeatIndex: seatIndex,
@@ -190,7 +192,7 @@ func (a *Actor) releasePendingLeaves(ctx context.Context, now int64) {
 			return
 		}
 		current := a.table.Seats[seatIndex]
-		if !current.Occupied() || current.IsBot || !current.PendingLeave {
+		if !current.Occupied() || !current.PendingLeave {
 			continue
 		}
 		if err := a.releaseSeat(ctx, seatIndex, now); err != nil {

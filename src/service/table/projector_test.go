@@ -123,7 +123,7 @@ func TestProjectorMasksPrivateEvents(t *testing.T) {
 	if !hostView.Seats[0].HasDingque || hostView.Seats[0].DingqueSuit != constant.SuitWan {
 		t.Fatalf("unexpected host dingque %+v", hostView.Seats[0])
 	}
-	if !hostView.Seats[1].IsBot || hostView.Seats[1].Nickname != "团子" || hostView.Seats[1].Avatar != "bot-1" {
+	if !hostView.Seats[1].IsBot || hostView.Seats[1].Nickname != "团子" || hostView.Seats[1].Avatar != "golden-dog" {
 		t.Fatalf("unexpected bot seat %+v", hostView.Seats[1])
 	}
 	if hostView.Seats[2].Nickname != "human" {

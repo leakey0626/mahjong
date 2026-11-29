@@ -1,8 +1,9 @@
-// Package login 提供注册、登录、登出与账本查询。
+// Package login 提供注册、登录、登出、头像管理与账本查询。
 package login
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,12 +19,15 @@ const (
 	nicknameMaxRunes = 24
 	passwordMinBytes = 6
 	passwordMaxBytes = 64
+	avatarCount      = 9
 )
 
 // UserRepo 是登录服务需要的账号读写能力。
 type UserRepo interface {
+	MGetById(ctx context.Context, id int64) (*entity.User, value.Error)
 	MGetByNickname(ctx context.Context, nickname string) (*entity.User, value.Error)
 	Create(ctx context.Context, user *entity.User) (int64, value.Error)
+	UpdateAvatar(ctx context.Context, userId int64, avatar string, now int64) value.Error
 }
 
 // SessionStore 是登录服务需要的会话能力。
@@ -56,7 +60,7 @@ type Deps struct {
 	LoadSettlements func(ctx context.Context, userId int64, limit int) ([]*entity.HandSettlement, value.Error)
 }
 
-// Service 实现注册、登录、登出与账本查询。
+// Service 实现注册、登录、登出、头像管理与账本查询。
 type Service struct {
 	deps Deps
 }
@@ -114,7 +118,7 @@ func (s *Service) Register(ctx context.Context, param value.RegisterParam) (*val
 	if createErr != nil {
 		return nil, createErr
 	}
-	return s.issue(ctx, userId)
+	return s.issue(ctx, userId, user.Avatar)
 }
 
 // Login 校验账号密码并返回会话与当前视图。
@@ -133,7 +137,37 @@ func (s *Service) Login(ctx context.Context, param value.LoginParam) (*value.Log
 	if user == nil || !s.deps.VerifyPassword(user.PasswordHash, param.Password) {
 		return nil, status_code.Unauthorized.ToError("invalid account or password")
 	}
-	return s.issue(ctx, user.Id)
+	return s.issue(ctx, user.Id, user.Avatar)
+}
+
+// Avatar 返回账号已保存的头像。
+func (s *Service) Avatar(ctx context.Context, userId int64) (string, value.Error) {
+	if s.deps.Users == nil {
+		return "", status_code.InternalError.ToError("user storage is not configured")
+	}
+	user, err := s.deps.Users.MGetById(ctx, userId)
+	if err != nil {
+		return "", err
+	}
+	if user == nil {
+		return "", status_code.RecordNotFound.ToError("user not found")
+	}
+	return user.Avatar, nil
+}
+
+// UpdateAvatar 保存账号选择的头像编号。
+func (s *Service) UpdateAvatar(ctx context.Context, userId int64, index int) (string, value.Error) {
+	if index < 0 || index >= avatarCount {
+		return "", status_code.ParamInvalid.ToError("avatar must be between 0 and 8")
+	}
+	if s.deps.Users == nil {
+		return "", status_code.InternalError.ToError("user storage is not configured")
+	}
+	avatar := strconv.Itoa(index)
+	if err := s.deps.Users.UpdateAvatar(ctx, userId, avatar, s.deps.Now()); err != nil {
+		return "", err
+	}
+	return avatar, nil
 }
 
 // Logout 使会话立即失效。
@@ -164,7 +198,7 @@ func (s *Service) Settlements(ctx context.Context, userId int64, limit int) ([]*
 	return s.deps.LoadSettlements(ctx, userId, limit)
 }
 
-func (s *Service) issue(ctx context.Context, userId int64) (*value.LoginResult, value.Error) {
+func (s *Service) issue(ctx context.Context, userId int64, avatar string) (*value.LoginResult, value.Error) {
 	if s.deps.Sessions == nil {
 		return nil, status_code.InternalError.ToError("session storage is not configured")
 	}
@@ -172,7 +206,7 @@ func (s *Service) issue(ctx context.Context, userId int64) (*value.LoginResult, 
 	if err != nil {
 		return nil, status_code.InternalError.WithError(err)
 	}
-	result := &value.LoginResult{UserId: userId, Token: token}
+	result := &value.LoginResult{UserId: userId, Token: token, Avatar: avatar}
 	if s.deps.Tables != nil {
 		view, viewErr := s.deps.Tables.View(ctx, value.ViewQueryParam{UserId: userId, Snapshot: true})
 		if viewErr != nil {

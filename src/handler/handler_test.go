@@ -69,6 +69,24 @@ func (s *stubUsers) MGetByNickname(ctx context.Context, nickname string) (*entit
 	return s.byNickname[nickname], nil
 }
 
+func (s *stubUsers) MGetById(_ context.Context, id int64) (*entity.User, value.Error) {
+	for _, user := range s.byNickname {
+		if user.Id == id {
+			return user, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *stubUsers) UpdateAvatar(ctx context.Context, id int64, avatar string, now int64) value.Error {
+	user, _ := s.MGetById(ctx, id)
+	if user == nil {
+		return status_code.RecordNotFound.ToError("user not found")
+	}
+	user.Avatar, user.ModifyTime = avatar, now
+	return nil
+}
+
 func (s *stubUsers) Create(ctx context.Context, user *entity.User) (int64, value.Error) {
 	s.nextId++
 	user.Id = s.nextId
@@ -127,6 +145,43 @@ func requireBaseCode(t *testing.T, env envelope, code status_code.Code) {
 	}
 	if env.BaseResp.Code != int64(code) {
 		t.Fatalf("base code = %d, want %d (%s)", env.BaseResp.Code, code, env.BaseResp.Message)
+	}
+}
+
+func TestAvatarEndpoint(t *testing.T) {
+	users := &stubUsers{byNickname: map[string]*entity.User{
+		"alice": {Id: 7},
+		"bob":   {Id: 8, Avatar: "6"},
+	}}
+	handler, store := newTestHandler(Deps{Login: login.New(login.Deps{Users: users})})
+	read := handler.Auth(http.HandlerFunc(handler.Avatar))
+	update := handler.Auth(http.HandlerFunc(handler.UpdateAvatar))
+	token := newToken(t, store, 7)
+
+	rec, env := serve(t, read, httptest.NewRequest(http.MethodGet, "/me/avatar", nil))
+	requireBaseCode(t, env, status_code.Unauthorized)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated read status = %d", rec.Code)
+	}
+	for _, body := range []string{`{}`, `{"avatar":null}`, `{"avatar":-1}`, `{"avatar":9}`} {
+		req := httptest.NewRequest(http.MethodPut, "/me/avatar", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		_, env := serve(t, update, req)
+		requireBaseCode(t, env, status_code.ParamInvalid)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/me/avatar", strings.NewReader(`{"avatar":0}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec, env = serve(t, update, req)
+	requireBaseCode(t, env, status_code.Success)
+	if resp := decodeResponse[httpapi.AvatarResponse](t, rec); resp.Avatar != "0" {
+		t.Fatalf("updated avatar = %q, want 0", resp.Avatar)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/me/avatar", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec, env = serve(t, read, req)
+	requireBaseCode(t, env, status_code.Success)
+	if resp := decodeResponse[httpapi.AvatarResponse](t, rec); resp.Avatar != "0" || users.byNickname["bob"].Avatar != "6" {
+		t.Fatalf("avatars after update: alice=%q bob=%q", resp.Avatar, users.byNickname["bob"].Avatar)
 	}
 }
 

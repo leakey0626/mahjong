@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"math/rand/v2"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
@@ -88,11 +89,8 @@ func (a *Actor) handleEndTable(ctx context.Context, userId int64, now int64) Err
 }
 
 func (a *Actor) handleAddBot(userId int64, payload *value.AddBotCommand, now int64) Error {
-	if err := a.requireHost(userId); err != nil {
+	if err := a.requireBotManager(userId); err != nil {
 		return err
-	}
-	if a.handActive() {
-		return status_code.ActionNotAllowed.ToError("hand in progress")
 	}
 	if !a.table.Config.EnableBots {
 		return status_code.ActionNotAllowed.ToError("bots are disabled")
@@ -104,16 +102,19 @@ func (a *Actor) handleAddBot(userId int64, payload *value.AddBotCommand, now int
 		return status_code.ParamInvalid.ToError("unknown bot id")
 	}
 	botUserId := botprofile.BotUserId(payload.BotId)
-	for seat := 0; seat < constant.SeatCount; seat++ {
-		current := a.table.Seats[seat]
-		if current.Occupied() && current.UserId == botUserId {
-			return status_code.AlreadyExists.ToError("bot already seated")
+	if a.table.SeatOf(botUserId) >= 0 {
+		return status_code.AlreadyExists.ToError("bot already seated")
+	}
+	emptySeats := make([]int, 0, constant.SeatCount)
+	for seat, current := range a.table.Seats {
+		if !current.Occupied() {
+			emptySeats = append(emptySeats, seat)
 		}
 	}
-	seatIndex := a.table.FirstEmptySeat()
-	if seatIndex < 0 {
+	if len(emptySeats) == 0 {
 		return status_code.SeatOccupied.ToError("table is full")
 	}
+	seatIndex := emptySeats[rand.IntN(len(emptySeats))]
 	a.table.Seats[seatIndex] = &entity.Seat{
 		UserId:       botUserId,
 		IsBot:        true,
@@ -128,27 +129,43 @@ func (a *Actor) handleAddBot(userId int64, payload *value.AddBotCommand, now int
 	return nil
 }
 
-func (a *Actor) handleRemoveBot(userId int64, payload *value.RemoveBotCommand, now int64) Error {
-	if err := a.requireHost(userId); err != nil {
+func (a *Actor) handleRemoveBot(ctx context.Context, userId int64, payload *value.RemoveBotCommand, now int64) Error {
+	if err := a.requireBotManager(userId); err != nil {
 		return err
 	}
-	if a.handActive() {
-		return status_code.ActionNotAllowed.ToError("hand in progress")
+	if payload == nil {
+		return status_code.ParamInvalid.ToError("missing remove bot payload")
 	}
-	if payload == nil || payload.SeatIndex < 0 || payload.SeatIndex >= constant.SeatCount {
+	seatIndex := payload.SeatIndex
+	if payload.BotUserId != 0 {
+		seatIndex = a.table.SeatOf(payload.BotUserId)
+		if seatIndex < 0 {
+			return status_code.SeatNotFound.ToError("bot is not seated")
+		}
+	}
+	if seatIndex < 0 || seatIndex >= constant.SeatCount {
 		return status_code.SeatNotFound.ToError("invalid seat index")
 	}
-	current := a.table.Seats[payload.SeatIndex]
-	if !current.Occupied() || !current.IsBot {
+	current := a.table.Seats[seatIndex]
+	if !current.Occupied() || !current.IsBot || a.deps.BotProfiles.ByUserId(current.UserId) == nil {
 		return status_code.ActionNotAllowed.ToError("seat is not a bot")
 	}
-	botUserId := current.UserId
-	a.table.Seats[payload.SeatIndex] = nil
-	a.Emit(constant.EventKindPlayerLeft, &value.PlayerLeftEvent{
-		SeatIndex: payload.SeatIndex,
-		UserId:    botUserId,
-		IsBot:     true,
-	})
+	if current.PendingLeave {
+		return nil
+	}
+	player := a.table.Hand.PlayerAt(seatIndex)
+	if a.table.PreHandActive() || (a.handActive() && player != nil && player.UserId == current.UserId) {
+		a.markPendingLeave(ctx, seatIndex, now)
+		return nil
+	}
+	return a.releaseSeat(ctx, seatIndex, now)
+}
+
+func (a *Actor) requireBotManager(userId int64) Error {
+	current := a.table.SeatAt(a.table.SeatOf(userId))
+	if !current.Occupied() || current.IsBot || current.PendingLeave {
+		return status_code.PermissionDenied.ToError("only seated players can manage bots")
+	}
 	return nil
 }
 

@@ -111,6 +111,23 @@ func (r *sqlRepo) Create(ctx context.Context, user *entity.User) (int64, value.E
 	return id, nil
 }
 
+func (r *sqlRepo) UpdateAvatar(ctx context.Context, userId int64, avatar string, now int64) value.Error {
+	result, err := r.db.ExecContext(ctx,
+		"UPDATE users SET avatar = ?, version = version + 1, modify_time = ? WHERE id = ?",
+		avatar, now, userId)
+	if err != nil {
+		return dalinternal.SQLInternal("update user avatar", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return dalinternal.SQLInternal("read updated user count", err)
+	}
+	if affected == 0 {
+		return status_code.RecordNotFound.ToError("user not found")
+	}
+	return nil
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }

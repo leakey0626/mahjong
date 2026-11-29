@@ -1,11 +1,13 @@
 package table
 
 import (
+	"context"
 	"testing"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
+	"mahjong/src/manager/dal/botprofile"
 )
 
 func TestActorBootstrapSequenceAndReplay(t *testing.T) {
@@ -161,5 +163,100 @@ func TestActorSeatReleaseResetsSequence(t *testing.T) {
 	}
 	if closed[0].StintId != created[0].Stint.Id {
 		t.Fatalf("unexpected closed stint %+v", closed[0])
+	}
+}
+
+func TestActorSeatedPlayerManagesBotsByIdentity(t *testing.T) {
+	env := newTestEnv(t)
+	actor, _ := env.newActor(100, 1)
+	startActor(t, actor)
+
+	add := &value.AddBotCommand{BotId: 3}
+	botUserId := botprofile.BotUserId(add.BotId)
+	remove := &value.RemoveBotCommand{BotUserId: botUserId, SeatIndex: 1}
+	_, err := submitActor(t, actor, 300, 1, add)
+	requireCode(t, err, status_code.PermissionDenied)
+	_, err = submitActor(t, actor, 300, 2, remove)
+	requireCode(t, err, status_code.PermissionDenied)
+
+	_, err = submitActor(t, actor, 200, 1, &value.JoinSeatCommand{})
+	requireNoError(t, err)
+	added, err := submitActor(t, actor, 200, 2, add)
+	requireNoError(t, err)
+	if seat := added.View.Seats[3]; seat.UserId != botUserId || !seat.IsBot {
+		t.Fatalf("added seat = %+v", seat)
+	}
+	removed, err := submitActor(t, actor, 200, 3, remove)
+	requireNoError(t, err)
+	if removed.View.Seats[3].Status != constant.SeatStatusEmpty || removed.View.Seats[1].UserId != botprofile.BotUserId(1) {
+		t.Fatalf("removing by user ID released the wrong seat: %+v", removed.View.Seats)
+	}
+
+	_, err = submitActor(t, actor, 200, 4, &value.AddBotCommand{BotId: 2})
+	requireNoError(t, err)
+	stale, err := submitActor(t, actor, 200, 5, remove)
+	requireCode(t, err, status_code.SeatNotFound)
+	if seat := stale.View.Seats[3]; seat.UserId != botprofile.BotUserId(2) {
+		t.Fatalf("stale removal changed the replacement seat: %+v", seat)
+	}
+	legacy, err := submitActor(t, actor, 200, 6, &value.RemoveBotCommand{SeatIndex: 3})
+	requireNoError(t, err)
+	if seat := legacy.View.Seats[3]; seat.Status != constant.SeatStatusEmpty {
+		t.Fatalf("legacy removal did not release its seat: %+v", seat)
+	}
+}
+
+func TestActorBotFinishesHandBeforeLeaving(t *testing.T) {
+	env := newTestEnv(t)
+	actor, _ := env.newActor(100, 3)
+	startLegacyActorHand(t, actor)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	botUserId := botprofile.BotUserId(1)
+	now := env.clock.Load()
+	beforeRemoveSeq := actor.stateSeq
+	command := value.Command{UserId: 100, Seq: 1, Payload: &value.RemoveBotCommand{BotUserId: botUserId}}
+	result, err := actor.handleCommand(ctx, command)
+	requireNoError(t, err)
+	if seat := result.View.Seats[1]; seat.UserId != botUserId || !seat.PendingLeave {
+		t.Fatalf("bot did not stay in its seat as pending: %+v", seat)
+	}
+	if player := actor.table.Hand.PlayerAt(1); player == nil || player.UserId != botUserId || !player.IsBot {
+		t.Fatalf("bot lost its active hand: %+v", player)
+	}
+	if actor.pendingDeadlineDue(1, now+100) || actor.stateSeq != beforeRemoveSeq {
+		t.Fatal("pending bot changed action deadlines or invalidated an active view")
+	}
+	command.Seq++
+	repeated, err := actor.handleCommand(ctx, command)
+	requireNoError(t, err)
+	if len(repeated.View.Events) != 0 {
+		t.Fatalf("repeated removal emitted events: %+v", repeated.View.Events)
+	}
+
+	_, err = actor.settle.Settle(actor.table, constant.HandEndReasonWallEmpty, now, actor)
+	requireNoError(t, err)
+	actor.afterMutation(ctx, now)
+	view := actor.project(ctx, 100, result.View.Seq, now)
+	if seat := view.Seats[1]; seat.Status != constant.SeatStatusEmpty {
+		t.Fatalf("bot kept its seat after settlement: %+v", seat)
+	}
+	var ended, left bool
+	for _, event := range view.Events {
+		if event.Kind == constant.EventKindHandEnded {
+			ended = true
+		}
+		if payload, ok := event.Payload.(*value.PlayerLeftEvent); ok && payload.UserId == botUserId {
+			left = ended && payload.IsBot && payload.SeatIndex == 1
+		}
+	}
+	if !left {
+		t.Fatalf("expected bot departure after the end of the hand: %+v", view.Events)
+	}
+	_, err = actor.handleCommand(ctx, value.Command{UserId: 100, Seq: 3, Payload: &value.AddBotCommand{BotId: 1}})
+	requireNoError(t, err)
+	if seat := actor.table.Seats[1]; seat.UserId != botUserId || seat.PendingLeave {
+		t.Fatalf("bot did not rejoin a clean seat: %+v", seat)
 	}
 }

@@ -26,6 +26,24 @@ func (f *fakeUsers) MGetByNickname(ctx context.Context, nickname string) (*entit
 	return f.byNickname[nickname], nil
 }
 
+func (f *fakeUsers) MGetById(_ context.Context, id int64) (*entity.User, value.Error) {
+	for _, user := range f.byNickname {
+		if user.Id == id {
+			return user, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeUsers) UpdateAvatar(ctx context.Context, id int64, avatar string, now int64) value.Error {
+	user, _ := f.MGetById(ctx, id)
+	if user == nil {
+		return status_code.RecordNotFound.ToError("user not found")
+	}
+	user.Avatar, user.ModifyTime = avatar, now
+	return nil
+}
+
 func (f *fakeUsers) Create(ctx context.Context, user *entity.User) (int64, value.Error) {
 	if f.createErr != nil {
 		return 0, f.createErr

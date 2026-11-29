@@ -17,5 +17,6 @@ type RegisterParam struct {
 type LoginResult struct {
 	UserId int64
 	Token  string
+	Avatar string
 	Table  *TableView
 }

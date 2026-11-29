@@ -14,4 +14,5 @@ type Repo interface {
 	MGetByNickname(ctx context.Context, nickname string) (*entity.User, value.Error)
 	MaxId(ctx context.Context) (int64, value.Error)
 	Create(ctx context.Context, user *entity.User) (int64, value.Error)
+	UpdateAvatar(ctx context.Context, userId int64, avatar string, now int64) value.Error
 }

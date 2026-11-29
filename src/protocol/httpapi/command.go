@@ -12,6 +12,7 @@ type CommandRequest struct {
 	Tiles       []TileDTO `json:"tiles,omitempty"`
 	ViewSeq     int64     `json:"view_seq,omitempty"`
 	BotId       int64     `json:"bot_id,omitempty"`
+	BotUserId   *int64    `json:"bot_user_id,omitempty"`
 	ClaimKind   int64     `json:"claim_kind,omitempty"`
 	FromSeat    int       `json:"from_seat,omitempty"`
 	WindowId    string    `json:"window_id,omitempty"`

@@ -63,15 +63,16 @@ type EndTableCommand struct{}
 
 func (EndTableCommand) commandKind() constant.CommandKind { return constant.CommandKindEndTable }
 
-// AddBotCommand 由 host 添加系统机器人。
+// AddBotCommand 让已入座真人邀请指定系统机器人进入一个空位。
 type AddBotCommand struct {
 	BotId int64
 }
 
 func (AddBotCommand) commandKind() constant.CommandKind { return constant.CommandKindAddBot }
 
-// RemoveBotCommand 由 host 移除机器人。
+// RemoveBotCommand 请走指定系统机器人。BotUserId 为零时按座位查找。
 type RemoveBotCommand struct {
+	BotUserId int64
 	SeatIndex int
 }
 

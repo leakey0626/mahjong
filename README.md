@@ -168,9 +168,11 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/healthz` | 健康检查（含 MySQL Ping），直接返回 `{status}` |
-| POST | `/register` | `{nickname,password,invite_code}` → `{user_id,token,view}` |
-| POST | `/login` | `{nickname,password}`（`account` 为别名）→ `{user_id,token,view}` |
+| POST | `/register` | `{nickname,password,invite_code}` → `{user_id,token,avatar,view}` |
+| POST | `/login` | `{nickname,password}`（`account` 为别名）→ `{user_id,token,avatar,view}` |
 | POST | `/logout` | 使当前 token 失效 |
+| GET | `/me/avatar` | 读取当前账号头像 |
+| PUT | `/me/avatar` | 以 `{avatar}` 保存 0–8 中的一个头像编号 |
 | POST | `/tables` | `{bot_count 0..3}`，开桌并让本人坐 0 号位 |
 | GET | `/tables` | 牌桌摘要列表 |
 | GET | `/system-bots` | 系统机器人档案列表 |
