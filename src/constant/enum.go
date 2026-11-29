@@ -132,6 +132,16 @@ const (
 	ClaimKindAddedKong     ClaimKind = 6
 )
 
+// HintTask 是打法提示对应的决策类型，数值与机器人任务类型一一对应。
+type HintTask int64
+
+const (
+	HintTaskDingque  HintTask = 1
+	HintTaskTurn     HintTask = 2
+	HintTaskClaim    HintTask = 3
+	HintTaskExchange HintTask = 4
+)
+
 // MeldKind 是副露类型。
 type MeldKind int64
 

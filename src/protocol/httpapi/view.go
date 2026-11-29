@@ -128,6 +128,18 @@ type HandViewDTO struct {
 	TurnOptions         []ClaimOptionDTO     `json:"turn_options"`
 	TurnOptionsDeadline int64                `json:"turn_options_deadline,omitempty"`
 	Scoreboard          []ScoreboardEntryDTO `json:"scoreboard"`
+	ActionHint          *ActionHintDTO       `json:"action_hint,omitempty"`
+}
+
+// ActionHintDTO 是当前行动真人的私有打法建议。
+type ActionHintDTO struct {
+	Task      int64     `json:"task"`
+	Suit      int64     `json:"suit,omitempty"`
+	Tiles     []TileDTO `json:"tiles,omitempty"`
+	Tile      *TileDTO  `json:"tile,omitempty"`
+	ClaimKind int64     `json:"claim_kind,omitempty"`
+	WindowId  string    `json:"window_id,omitempty"`
+	TurnSeq   int64     `json:"turn_seq,omitempty"`
 }
 
 // WinDTO 是一次胡牌的公开记录。

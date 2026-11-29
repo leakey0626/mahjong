@@ -34,6 +34,7 @@ type Deps struct {
 
 	Rules       rule.Engine
 	BotDecider  bot.Decider
+	HintDecider bot.Decider
 	BotAdvanced bool
 	BotProfiles *botprofile.Store
 	LoadUsers   func(ctx context.Context, userIds []int64) (map[int64]*entity.User, value.Error)

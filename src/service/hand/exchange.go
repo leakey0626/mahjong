@@ -20,16 +20,8 @@ func (s *StartService) Exchange(table *entity.Table, seat int, tiles []entity.Ti
 	if len(player.ExchangeTiles) > 0 {
 		return status_code.ActionNotAllowed.ToError("seat already selected exchange tiles")
 	}
-	if len(tiles) != constant.ExchangeTileCount {
-		return status_code.ParamInvalid.ToError("exactly three tiles are required")
-	}
-	for _, tile := range tiles {
-		if !tile.Valid() || tile.Suit != tiles[0].Suit {
-			return status_code.ParamInvalid.ToError("exchange tiles must have the same suit")
-		}
-	}
-	if _, ok := removeExchangeTiles(player.Tiles, tiles); !ok {
-		return status_code.ActionNotAllowed.ToError("exchange tile not in hand")
+	if err := ValidateExchangeSelection(tiles, player.Tiles); err != nil {
+		return err
 	}
 
 	player.ExchangeTiles = append([]entity.Tile(nil), tiles...)
@@ -60,6 +52,22 @@ func (s *StartService) AutoExchange(table *entity.Table, seat int, forced bool, 
 		return status_code.InternalError.ToError("no eligible exchange tiles")
 	}
 	return s.Exchange(table, seat, tiles, forced, now, emit)
+}
+
+// ValidateExchangeSelection 校验换三张选择：恰好三张、同花色且都在手中。
+func ValidateExchangeSelection(selected, tiles []entity.Tile) Error {
+	if len(selected) != constant.ExchangeTileCount {
+		return status_code.ParamInvalid.ToError("exactly three tiles are required")
+	}
+	for _, tile := range selected {
+		if !tile.Valid() || tile.Suit != selected[0].Suit {
+			return status_code.ParamInvalid.ToError("exchange tiles must have the same suit")
+		}
+	}
+	if _, ok := removeExchangeTiles(tiles, selected); !ok {
+		return status_code.ActionNotAllowed.ToError("exchange tile not in hand")
+	}
+	return nil
 }
 
 func removeExchangeTiles(hand, selected []entity.Tile) ([]entity.Tile, bool) {

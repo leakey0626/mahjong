@@ -23,6 +23,8 @@ func (a *Actor) handleInternal(ctx context.Context, event internalEvent) {
 		a.handleBotResult(ctx, event)
 	case internalKindPreparation:
 		a.afterMutation(ctx, a.deps.Now())
+	case internalKindActionHint:
+		a.handleActionHintResult(event)
 	}
 }
 
@@ -163,6 +165,7 @@ func (a *Actor) markPendingLeave(ctx context.Context, seatIndex int, now int64) 
 }
 
 func (a *Actor) afterMutation(ctx context.Context, now int64) {
+	defer a.syncActionHints(ctx)
 	if a.closed || a.table.Closing {
 		return
 	}

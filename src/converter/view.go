@@ -110,6 +110,7 @@ func toHandViewDTO(hand *value.HandView) *httpapi.HandViewDTO {
 		TurnOptions:         toClaimOptionsDTO(hand.TurnOptions),
 		TurnOptionsDeadline: hand.TurnOptionsDeadline,
 		Scoreboard:          toScoreboardDTO(hand.Scoreboard),
+		ActionHint:          toActionHintDTO(hand.ActionHint),
 	}
 	for seat := 0; seat < 4; seat++ {
 		result.Discards[seat] = toTilesDTO(hand.Discards[seat])
@@ -143,6 +144,25 @@ func toHandViewDTO(hand *value.HandView) *httpapi.HandViewDTO {
 			Melds:         toMeldsDTO(player.Melds),
 			RevealedTiles: toTilesDTO(player.RevealedTiles),
 		})
+	}
+	return result
+}
+
+func toActionHintDTO(hint *value.ActionHintView) *httpapi.ActionHintDTO {
+	if hint == nil {
+		return nil
+	}
+	result := &httpapi.ActionHintDTO{
+		Task:      int64(hint.Task),
+		Suit:      int64(hint.Suit),
+		Tiles:     toTilesDTO(hint.Tiles),
+		ClaimKind: int64(hint.ClaimKind),
+		WindowId:  hint.WindowId,
+		TurnSeq:   hint.TurnSeq,
+	}
+	if hint.Tile != nil {
+		tile := toTileDTO(*hint.Tile)
+		result.Tile = &tile
 	}
 	return result
 }

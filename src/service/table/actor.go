@@ -67,6 +67,7 @@ type Actor struct {
 	exchangeViewSeq    int64
 	lastDisconnectScan int64
 	botPending         map[string]struct{}
+	actionHints        [constant.SeatCount]*actionHintTurn
 	pendingSince       map[int]int64
 	releaseRetryAt     int64
 	closeRetryAt       int64
@@ -261,6 +262,7 @@ func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64, snapsh
 // Run 在给定上下文中串行处理请求与定时检查，收到取消或收桌后退出。
 func (a *Actor) Run(ctx context.Context) {
 	a.runCtx = ctx
+	defer a.clearActionHints()
 	stop := func() { a.stopOnce.Do(func() { close(a.done) }) }
 	defer stop()
 	ticker := time.NewTicker(a.deps.TickInterval)
@@ -503,6 +505,7 @@ func (a *Actor) project(_ context.Context, viewerId int64, sinceSeq int64, now i
 	if view.MySeat >= 0 && viewerId < constant.BotUserIDBase {
 		a.lastSeenSeq[viewerId] = view.Seq
 	}
+	a.attachActionHint(view, viewerId, now)
 	return view
 }
 

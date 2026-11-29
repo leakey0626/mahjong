@@ -307,6 +307,7 @@ func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 		return status_code.TableNotFound.ToError("table closed")
 	}
 	a.table.Closing = true
+	a.clearActionHints()
 	a.closeRetryAt = now + releaseRetryDelaySeconds
 	a.syncMeta()
 	if current := a.table.Hand; current != nil && current.Phase != constant.HandPhaseEnded {

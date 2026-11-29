@@ -111,6 +111,17 @@ type ScoreboardEntry struct {
 	Delta     int64
 }
 
+// ActionHintView 是当前行动真人的私有打法建议，只附在本人视图上。
+type ActionHintView struct {
+	Task      constant.HintTask
+	Suit      constant.Suit
+	Tiles     []Tile
+	Tile      *Tile
+	ClaimKind constant.ClaimKind
+	WindowId  string
+	TurnSeq   int64
+}
+
 // HandView 是一手牌的视图；MyTiles 与 MyDrawnTile 对本人或当前观战视角填充。
 type HandView struct {
 	HandId              string
@@ -134,4 +145,5 @@ type HandView struct {
 	TurnOptions         []ClaimOption
 	TurnOptionsDeadline int64
 	Scoreboard          []ScoreboardEntry
+	ActionHint          *ActionHintView
 }

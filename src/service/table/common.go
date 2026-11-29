@@ -26,6 +26,7 @@ type internalKind int
 const (
 	internalKindBotDecision internalKind = iota + 1
 	internalKindPreparation
+	internalKindActionHint
 )
 
 type internalEvent struct {
@@ -40,6 +41,7 @@ type internalEvent struct {
 	deadline int64
 	decision bot.Decision
 	err      error
+	hint     *actionHintTurn
 }
 
 type commandRecord struct {

@@ -90,11 +90,13 @@ func (m *Module) Init() error {
 	}
 
 	rules := rule.NewSichuan()
+	engine := bot.NewEngine(rules, bot.DefaultConfig())
 	manager := table.NewManager(table.Deps{
 		TableIdFloor: tableIdFloor,
 		LoadConfig:   settings.Load,
 		Rules:        rules,
-		BotDecider:   bot.NewEngine(rules, bot.DefaultConfig()),
+		BotDecider:   engine,
+		HintDecider:  engine,
 		BotAdvanced:  true,
 		BotProfiles:  bundle.Profiles,
 		LoadUsers:    bundle.Core.Users().MGetByIds,
