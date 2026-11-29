@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultTTL     = 24 * time.Hour
+	defaultTTL     = 7 * 24 * time.Hour
 	sweepThreshold = 4096
 )
 
@@ -26,7 +26,7 @@ type Store struct {
 	sessions map[string]session
 }
 
-// NewStore 使用系统时钟构造指定 TTL 的会话表；非正 TTL 使用 24 小时。
+// NewStore 使用系统时钟构造指定 TTL 的会话表；非正 TTL 使用 7 天。
 func NewStore(ttl time.Duration) *Store {
 	return NewStoreWithClock(ttl, func() int64 { return time.Now().Unix() })
 }

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	sessionTTL        = 24 * time.Hour
+	sessionTTL        = 7 * 24 * time.Hour
 	initTimeout       = 15 * time.Second
 	shutdownTimeout   = 10 * time.Second
 	stopTimeout       = 10 * time.Second

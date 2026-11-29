@@ -40,7 +40,7 @@ func TestStoreNonPositiveTTLUsesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	now = int64((24 * time.Hour / time.Second) - 1)
+	now = int64((defaultTTL / time.Second) - 1)
 	if _, ok := store.Validate(token); !ok {
 		t.Fatal("token should still be valid before default ttl")
 	}

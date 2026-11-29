@@ -316,7 +316,7 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 - stint 的 `entry` 恒为 0；`exit_resources` 是每手累加的净分，`end_time` 只在离座/收桌/启动对账时关闭。
 - 启动时把所有 `end_time=0` 的 stint 仅关闭 `end_time`，不触碰金币与 `exit_resources`。
 - `GET_LOCK('mahjong-server:<db>')` 保证同一数据库只跑一个进程；**不支持多实例部署**。
-- 会话 token 只存进程内（24h TTL），重启后需重新登录。
+- 会话 token 只存进程内（7 天 TTL），重启后需重新登录。
 
 ## 测试
 
