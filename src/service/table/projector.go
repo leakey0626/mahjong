@@ -2,12 +2,12 @@ package table
 
 import (
 	"context"
-	"slices"
+	"sync"
+	"time"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
-	"mahjong/src/kit/log"
 	"mahjong/src/manager/dal/botprofile"
 )
 
@@ -15,6 +15,8 @@ import (
 type Projector struct {
 	loadUsers func(ctx context.Context, userIds []int64) (map[int64]*entity.User, value.Error)
 	profiles  *botprofile.Store
+	usersMu   sync.RWMutex
+	users     map[int64]*entity.User
 }
 
 // NewProjector 构造视图投影器。
@@ -25,7 +27,7 @@ func NewProjector(
 	return &Projector{loadUsers: loadUsers, profiles: profiles}
 }
 
-// Project 生成指定观察者的视图；私有牌只出现在观察者本人对应座位。
+// Project 生成带有玩家资料的普通视图。
 func (p *Projector) Project(
 	ctx context.Context,
 	table *entity.Table,
@@ -38,11 +40,50 @@ func (p *Projector) Project(
 	myCoins *int64,
 	events []value.Event,
 ) *value.TableView {
-	users := p.loadViewUsers(ctx, table)
+	return p.withUsers(ctx, p.projectSnapshot(table, viewerId, nextCommandSeq, seq, serverTime, closed, settlement, myCoins, events))
+}
+
+func (p *Projector) projectSnapshot(
+	table *entity.Table,
+	viewerId int64,
+	nextCommandSeq int64,
+	seq int64,
+	serverTime int64,
+	closed bool,
+	settlement *value.Settlement,
+	myCoins *int64,
+	events []value.Event,
+	requestedSeat ...*int,
+) *value.TableView {
 	viewerSeat := table.SeatOf(viewerId)
 	privateSeat := -1
 	if player := table.Hand.PlayerAt(viewerSeat); player != nil && player.UserId == viewerId {
 		privateSeat = viewerSeat
+	}
+
+	cardsSeat := privateSeat
+	var spectatorSeat *int
+	if viewerSeat < 0 && !closed && len(requestedSeat) > 0 && requestedSeat[0] != nil {
+		seat := *requestedSeat[0]
+		if !table.SeatAt(seat).Occupied() {
+			seat = table.HostSeat
+			if !table.SeatAt(seat).Occupied() {
+				seat = -1
+				for index, candidate := range table.Seats {
+					if candidate.Occupied() {
+						seat = index
+						break
+					}
+				}
+			}
+		}
+		if seat >= 0 {
+			spectatorSeat = &seat
+			player := table.Hand.PlayerAt(seat)
+			if player != nil && player.UserId == table.Seats[seat].UserId {
+				cardsSeat = seat
+			}
+		}
 	}
 
 	seats := make([]value.SeatView, 0, constant.SeatCount)
@@ -59,7 +100,7 @@ func (p *Projector) Project(
 			view.Ready = current.IsBot || current.Ready
 			view.Status = constant.SeatStatusActive
 			view.SessionDelta = current.Score
-			view.Nickname, view.Avatar = p.identity(current.UserId, current.IsBot, users)
+			view.Nickname, view.Avatar = p.identity(current.UserId, current.IsBot, nil)
 			if player := table.Hand.PlayerAt(seat); !table.PreHandActive() && player != nil && player.UserId == current.UserId && player.HasDingque {
 				view.DingqueSuit = value.ProjectDingqueSuit(table.Hand, seat, privateSeat)
 				view.HasDingque = true
@@ -72,7 +113,7 @@ func (p *Projector) Project(
 	var handView *value.HandView
 	if current := table.Hand; current != nil {
 		phase = current.Phase
-		handView = p.projectHand(current, privateSeat, users, settlement)
+		handView = p.projectHand(current, privateSeat, cardsSeat, settlement)
 	}
 
 	if table.PreHandActive() && handView != nil {
@@ -94,6 +135,8 @@ func (p *Projector) Project(
 		HostSeat:       table.HostSeat,
 		HostUserId:     table.HostUserId,
 		MySeat:         viewerSeat,
+		SpectatorSeat:  spectatorSeat,
+		TableClosing:   table.Closing,
 		Seats:          seats,
 		Hand:           handView,
 		PreHand:        projectPreHand(table.PreHand),
@@ -111,6 +154,7 @@ func projectPreHand(current *entity.PreHand) *value.PreHandView {
 	view := &value.PreHandView{
 		HandId: current.HandId, Stage: current.Stage, DealerSeat: current.DealerSeat,
 		RollingSeat: current.RollingSeat, Round: current.Round, Deadline: current.Deadline,
+		Rolling: current.Rolling, AnimationRemainingMS: current.AnimationRemainingMS,
 		Rolls: append([]entity.DiceRoll(nil), current.Rolls...),
 	}
 	if current.Stage == constant.PreHandDiceComplete {
@@ -123,7 +167,7 @@ func projectPreHand(current *entity.PreHand) *value.PreHandView {
 func (p *Projector) projectHand(
 	current *entity.Hand,
 	viewerSeat int,
-	users map[int64]*entity.User,
+	cardsSeat int,
 	settlement *value.Settlement,
 ) *value.HandView {
 	view := &value.HandView{
@@ -148,8 +192,8 @@ func (p *Projector) projectHand(
 			Forced:    current.LastDiscard.Forced,
 		}
 	}
-	if viewerSeat >= 0 {
-		if player := current.PlayerAt(viewerSeat); player != nil {
+	if cardsSeat >= 0 {
+		if player := current.PlayerAt(cardsSeat); player != nil {
 			view.MyTiles = append([]entity.Tile{}, player.Tiles...)
 			view.MyExchangeTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
 			view.MyReceivedTiles = append([]entity.Tile(nil), player.ReceivedTiles...)
@@ -158,11 +202,11 @@ func (p *Projector) projectHand(
 				view.MyDrawnTile = &drawn
 			}
 		}
-		if current.Phase == constant.HandPhasePlaying && viewerSeat == current.ActingSeat {
-			view.Deadline = current.Deadline
-			view.TurnOptions = append([]value.ClaimOption(nil), current.TurnOptions...)
-			view.TurnOptionsDeadline = current.TurnOptionsDeadline
-		}
+	}
+	if viewerSeat >= 0 && current.Phase == constant.HandPhasePlaying && viewerSeat == current.ActingSeat {
+		view.Deadline = current.Deadline
+		view.TurnOptions = append([]value.ClaimOption(nil), current.TurnOptions...)
+		view.TurnOptionsDeadline = current.TurnOptionsDeadline
 	}
 	view.Wins = value.ProjectWins(current, viewerSeat)
 	view.Scoreboard = projectScoreboard(current, settlement)
@@ -173,7 +217,7 @@ func (p *Projector) projectHand(
 		if player == nil {
 			continue
 		}
-		nickname, avatar := p.identity(player.UserId, player.IsBot, users)
+		nickname, avatar := p.identity(player.UserId, player.IsBot, nil)
 		melds := make([]value.MeldView, 0, len(player.Melds))
 		for _, meld := range player.Melds {
 			melds = append(melds, value.MeldView{
@@ -298,32 +342,68 @@ func (p *Projector) filterEvents(events []value.Event, viewerId int64, viewerSea
 	return filtered
 }
 
-func (p *Projector) loadViewUsers(ctx context.Context, table *entity.Table) map[int64]*entity.User {
+// withUsers enriches a detached snapshot on the caller's goroutine. A slow
+// profile query cannot hold up the actor, its timers, or other player commands.
+func (p *Projector) withUsers(ctx context.Context, view *value.TableView) *value.TableView {
+	if view == nil || p.loadUsers == nil {
+		return view
+	}
 	ids := make([]int64, 0, constant.SeatCount)
-	for seat := 0; seat < constant.SeatCount; seat++ {
-		current := table.Seats[seat]
-		if current.Occupied() && !current.IsBot {
-			ids = append(ids, current.UserId)
+	seen := make(map[int64]bool)
+	add := func(id int64, bot bool) {
+		if id > 0 && !bot && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
 		}
 	}
-	for seat := 0; seat < constant.SeatCount; seat++ {
-		player := table.Hand.PlayerAt(seat)
-		if player != nil && player.UserId > 0 && !player.IsBot && !slices.Contains(ids, player.UserId) {
-			ids = append(ids, player.UserId)
+	for _, seat := range view.Seats {
+		add(seat.UserId, seat.IsBot)
+	}
+	if view.Hand != nil {
+		for _, player := range view.Hand.Players {
+			add(player.UserId, player.IsBot)
 		}
 	}
-	if len(ids) == 0 || p.loadUsers == nil {
-		return map[int64]*entity.User{}
+	if len(ids) == 0 {
+		return view
 	}
-	users, err := p.loadUsers(ctx, ids)
-	if err != nil {
-		log.CtxErrorFmt(ctx, "load view users: %v", err)
-		return map[int64]*entity.User{}
+
+	loadCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	users, err := p.loadUsers(loadCtx, ids)
+	cancel()
+	if err != nil || users == nil {
+		p.usersMu.RLock()
+		users = p.users
+		p.usersMu.RUnlock()
+	} else {
+		p.usersMu.Lock()
+		p.users = users
+		p.usersMu.Unlock()
 	}
-	if users == nil {
-		return map[int64]*entity.User{}
+	if len(users) == 0 {
+		return view
 	}
-	return users
+
+	result := *view
+	result.Seats = append([]value.SeatView(nil), view.Seats...)
+	for index := range result.Seats {
+		seat := &result.Seats[index]
+		if user := users[seat.UserId]; !seat.IsBot && user != nil {
+			seat.Nickname, seat.Avatar = user.Nickname, user.Avatar
+		}
+	}
+	if view.Hand != nil {
+		hand := *view.Hand
+		hand.Players = append([]value.HandPlayerView(nil), view.Hand.Players...)
+		for index := range hand.Players {
+			player := &hand.Players[index]
+			if user := users[player.UserId]; !player.IsBot && user != nil {
+				player.Nickname, player.Avatar = user.Nickname, user.Avatar
+			}
+		}
+		result.Hand = &hand
+	}
+	return &result
 }
 
 func (p *Projector) identity(userId int64, isBot bool, users map[int64]*entity.User) (string, string) {

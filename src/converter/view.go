@@ -22,11 +22,15 @@ func ToTableView(view *value.TableView) *httpapi.TableViewDTO {
 		HostSeat:       view.HostSeat,
 		HostUserId:     view.HostUserId,
 		MySeat:         view.MySeat,
+		SpectatorSeat:  view.SpectatorSeat,
+		TableClosing:   view.TableClosing,
 		Seats:          make([]httpapi.SeatViewDTO, 0, len(view.Seats)),
 		TableEnded:     view.TableEnded,
 		Config:         toTableConfigDTO(view.Config),
 		MyCoins:        view.MyCoins,
 		Events:         make([]httpapi.EventDTO, 0, len(view.Events)),
+
+		AvatarGiftCooldownMS: view.AvatarGiftCooldownMS,
 	}
 	for _, seat := range view.Seats {
 		result.Seats = append(result.Seats, httpapi.SeatViewDTO{
@@ -71,6 +75,7 @@ func toPreHandViewDTO(preHand *value.PreHandView) *httpapi.PreHandViewDTO {
 	result := &httpapi.PreHandViewDTO{
 		HandId: preHand.HandId, Stage: int64(preHand.Stage), DealerSeat: preHand.DealerSeat,
 		RollingSeat: preHand.RollingSeat, Round: preHand.Round, Deadline: preHand.Deadline,
+		Rolling: preHand.Rolling, AnimationRemainingMS: preHand.AnimationRemainingMS,
 		Rolls: make([]httpapi.DiceRollDTO, 0, len(preHand.Rolls)),
 	}
 	if preHand.ExchangeDirection != nil {

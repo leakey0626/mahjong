@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"mahjong/src/constant"
@@ -111,6 +112,22 @@ func TestProjectorClaimWinMeldAndScoreboard(t *testing.T) {
 	}
 	if actingView.Hand.Wins[0].Multiplier != 2 || actingView.Events[1].Payload.(*value.HuDeclaredEvent).FanTotal != 2 {
 		t.Fatal("winner lost their private scoring details")
+	}
+
+	auto := -1
+	watcher := projector.projectSnapshot(table, 999, 1, 1, 1000, false, nil, nil, turnEvents, &auto)
+	if watcher.MySeat != -1 || watcher.SpectatorSeat == nil || *watcher.SpectatorSeat != 0 ||
+		!slices.Equal(watcher.Hand.MyTiles, hand.Players[0].Tiles) || len(watcher.Hand.TurnOptions) != 0 || watcher.Hand.Deadline != 0 {
+		t.Fatalf("default spectator perspective or permissions are incorrect: %+v", watcher)
+	}
+	switchTo := 1
+	watcher = projector.projectSnapshot(table, 999, 1, 1, 1000, false, nil, nil, turnEvents, &switchTo)
+	if watcher.SpectatorSeat == nil || *watcher.SpectatorSeat != 1 || !slices.Equal(watcher.Hand.MyTiles, hand.Players[1].Tiles) {
+		t.Fatalf("spectator did not switch to the occupied seat: %+v", watcher)
+	}
+	owner := projector.projectSnapshot(table, 100, 1, 1, 1000, false, nil, nil, turnEvents, &switchTo)
+	if owner.MySeat != 0 || owner.SpectatorSeat != nil || !slices.Equal(owner.Hand.MyTiles, hand.Players[0].Tiles) {
+		t.Fatalf("seated player could switch away from their own hand: %+v", owner)
 	}
 
 	otherView := projector.Project(ctx, table, 101, 1, 1, 1000, false, nil, nil, turnEvents)

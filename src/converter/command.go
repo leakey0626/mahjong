@@ -10,6 +10,8 @@ import (
 // ToCommandPayload 将协议命令转换为领域命令载荷。
 func ToCommandPayload(request httpapi.CommandRequest) (value.CommandPayload, value.Error) {
 	switch constant.CommandKind(request.Kind) {
+	case constant.CommandKindAvatarInteraction:
+		return &value.AvatarInteractionCommand{InteractionKind: request.InteractionKind, TargetUserId: request.TargetUserId}, nil
 	case constant.CommandKindJoinSeat:
 		var seatIndex *int
 		if request.SeatIndex != nil {

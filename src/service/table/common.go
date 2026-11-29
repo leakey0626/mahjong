@@ -23,7 +23,10 @@ type Callbacks struct {
 
 type internalKind int
 
-const internalKindBotDecision internalKind = 1
+const (
+	internalKindBotDecision internalKind = iota + 1
+	internalKindPreparation
+)
 
 type internalEvent struct {
 	kind     internalKind
@@ -40,8 +43,9 @@ type internalEvent struct {
 }
 
 type commandRecord struct {
-	result value.CommandResult
-	err    value.Error
+	payload value.CommandPayload
+	result  value.CommandResult
+	err     value.Error
 }
 
 var idCounter atomic.Uint64

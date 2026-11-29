@@ -12,6 +12,7 @@ type Repo interface {
 	MGetById(ctx context.Context, id string) (*entity.Stint, value.Error)
 	MGetOpenByTableAndUser(ctx context.Context, tableId string, userId int64) (*entity.Stint, value.Error)
 	MGetOpen(ctx context.Context) ([]*entity.Stint, value.Error)
+	MaxNumericTableId(ctx context.Context) (uint64, value.Error)
 	MGetByTableId(ctx context.Context, tableId string) ([]*entity.Stint, value.Error)
 	MGetByUserId(ctx context.Context, userId int64) ([]*entity.Stint, value.Error)
 	Create(ctx context.Context, stint *entity.Stint) value.Error

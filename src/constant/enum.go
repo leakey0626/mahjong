@@ -73,6 +73,8 @@ const (
 	CommandKindExchange  CommandKind = 12
 )
 
+const CommandKindAvatarInteraction CommandKind = 13
+
 // EventKind 是牌桌事件类型。
 type EventKind int64
 
@@ -84,6 +86,7 @@ const (
 	EventKindTableEnded         EventKind = 5
 	EventKindHostChanged        EventKind = 6
 	EventKindPlayerReady        EventKind = 7
+	EventKindAvatarInteraction  EventKind = 8
 	EventKindHandStarted        EventKind = 20
 	EventKindTilesDealt         EventKind = 21
 	EventKindDingqueChosen      EventKind = 22

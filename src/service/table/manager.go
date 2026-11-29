@@ -2,7 +2,9 @@ package table
 
 import (
 	"context"
+	"math"
 	"sort"
+	"strconv"
 	"sync"
 
 	"mahjong/src/constant"
@@ -24,6 +26,7 @@ type endedRecord struct {
 	end       value.TableEndView
 	views     map[int64]*value.TableView
 	expiresAt int64
+	projector *Projector
 }
 
 // Manager 是单进程内的多桌注册表，负责路由、一人一桌预留与收桌墓碑。
@@ -38,6 +41,7 @@ type Manager struct {
 	rooms          map[string]*room
 	userIndex      map[int64]*seatRef
 	pendingCreates int
+	lastTableId    uint64
 	ended          map[string]*endedRecord
 	stopped        bool
 }
@@ -50,14 +54,15 @@ func NewManager(deps Deps, maxTables int) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
-		deps:      deps,
-		maxTables: maxTables,
-		now:       deps.Now,
-		ctx:       ctx,
-		cancel:    cancel,
-		rooms:     make(map[string]*room),
-		userIndex: make(map[int64]*seatRef),
-		ended:     make(map[string]*endedRecord),
+		deps:        deps,
+		maxTables:   maxTables,
+		now:         deps.Now,
+		lastTableId: deps.TableIdFloor,
+		ctx:         ctx,
+		cancel:      cancel,
+		rooms:       make(map[string]*room),
+		userIndex:   make(map[int64]*seatRef),
+		ended:       make(map[string]*endedRecord),
 	}
 }
 
@@ -118,7 +123,21 @@ func (m *Manager) Create(ctx context.Context, userId int64, options value.Create
 	tableConfig := *cfg
 
 	now := m.now()
-	tableId := m.deps.NewTableId()
+	var tableId string
+	if m.deps.NewTableId == nil {
+		m.mu.Lock()
+		if m.lastTableId < math.MaxUint64 {
+			m.lastTableId++
+			tableId = strconv.FormatUint(m.lastTableId, 10)
+		}
+		m.mu.Unlock()
+		if tableId == "" {
+			rollback()
+			return nil, status_code.InternalError.ToError("table numbers exhausted")
+		}
+	} else {
+		tableId = m.deps.NewTableId()
+	}
 	table := &entity.Table{
 		Id:         tableId,
 		Config:     &tableConfig,
@@ -175,7 +194,7 @@ func (m *Manager) Create(ctx context.Context, userId int64, options value.Create
 		defer m.wg.Done()
 		actor.Run(actorCtx)
 	}()
-	return view, nil
+	return actor.projector.withUsers(ctx, view), nil
 }
 
 // Submit 按命令的 table_id 或用户当前所在桌路由命令。
@@ -219,8 +238,14 @@ func (m *Manager) Submit(ctx context.Context, command value.Command) (value.Comm
 	ref := m.userIndex[command.UserId]
 	if join {
 		if ref != nil {
+			alreadySeatedHere := ref.TableId == tableId && ref.Seated
+			reservedHere := ref.TableId == tableId
 			m.mu.Unlock()
-			if ref.TableId == tableId {
+			if alreadySeatedHere {
+				command.TableId = tableId
+				return currentRoom.actor.Submit(ctx, command)
+			}
+			if reservedHere {
 				return empty, status_code.AlreadyExists.ToError("already at this table")
 			}
 			return empty, status_code.AlreadyExists.ToError("already at another table")
@@ -229,19 +254,19 @@ func (m *Manager) Submit(ctx context.Context, command value.Command) (value.Comm
 		m.userIndex[command.UserId] = &seatRef{TableId: tableId, Token: reserveToken}
 		m.mu.Unlock()
 		command.TableId = tableId
-		result, err := currentRoom.actor.Submit(ctx, command)
-		m.mu.Lock()
-		current := m.userIndex[command.UserId]
-		if err == nil {
-			if current != nil && current.Token == reserveToken {
-				current.TableId = tableId
-				current.Seated = true
+		return currentRoom.actor.submit(ctx, command, func(reply actorReply) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			current := m.userIndex[command.UserId]
+			if current == nil || current.Token != reserveToken {
+				return
 			}
-		} else if current != nil && current.Token == reserveToken && !current.Seated {
-			delete(m.userIndex, command.UserId)
-		}
-		m.mu.Unlock()
-		return result, err
+			if reply.err == nil && reply.result.Accepted {
+				current.Seated = true
+			} else if !current.Seated {
+				delete(m.userIndex, command.UserId)
+			}
+		})
 	}
 	if ref == nil || ref.TableId != tableId || !ref.Seated {
 		m.mu.Unlock()
@@ -288,7 +313,7 @@ func (m *Manager) View(ctx context.Context, param value.ViewQueryParam) (*value.
 		}
 		if ended != nil {
 			if final := finalView(ended, param.UserId, param.SinceSeq, param.Snapshot, now); final != nil {
-				return final, nil
+				return ended.projector.withUsers(ctx, final), nil
 			}
 			return tombstoneView(ended, now), nil
 		}
@@ -296,7 +321,7 @@ func (m *Manager) View(ctx context.Context, param value.ViewQueryParam) (*value.
 	}
 	m.mu.Unlock()
 
-	view, err := currentRoom.actor.View(ctx, param.UserId, param.SinceSeq, param.Snapshot)
+	view, err := currentRoom.actor.View(ctx, param.UserId, param.SinceSeq, param.Snapshot, param.SpectatorSeat)
 	if err != nil && err.Code() == status_code.TableNotFound {
 		m.mu.Lock()
 		ended := m.ended[tableId]
@@ -306,7 +331,7 @@ func (m *Manager) View(ctx context.Context, param value.ViewQueryParam) (*value.
 		}
 		if ended != nil {
 			if final := finalView(ended, param.UserId, param.SinceSeq, param.Snapshot, m.now()); final != nil {
-				return final, nil
+				return ended.projector.withUsers(ctx, final), nil
 			}
 			return tombstoneView(ended, m.now()), nil
 		}
@@ -354,6 +379,9 @@ func (m *Manager) List(ctx context.Context, userId int64) ([]value.TableSummary,
 	sort.Slice(result, func(i int, j int) bool {
 		if result[i].CreatedAt != result[j].CreatedAt {
 			return result[i].CreatedAt < result[j].CreatedAt
+		}
+		if m.deps.NewTableId == nil && len(result[i].TableId) != len(result[j].TableId) {
+			return len(result[i].TableId) < len(result[j].TableId)
 		}
 		return result[i].TableId < result[j].TableId
 	})
@@ -411,9 +439,7 @@ func (m *Manager) onSeatChanged(userId int64, tableId string, seated bool) {
 	}
 	if ref := m.userIndex[userId]; ref != nil && ref.TableId == tableId {
 		ref.Seated = true
-		return
 	}
-	m.userIndex[userId] = &seatRef{TableId: tableId, Seated: true}
 }
 
 func (m *Manager) onMeta(tableId string, meta Meta) {
@@ -440,7 +466,9 @@ func (m *Manager) onClosed(tableId string, end value.TableEndView) {
 		}
 		now := m.now()
 		m.sweepEndedLocked(now)
-		m.ended[tableId] = &endedRecord{end: end, views: end.Views, expiresAt: now + tombstoneTTLSeconds}
+		m.ended[tableId] = &endedRecord{
+			end: end, views: end.Views, expiresAt: now + tombstoneTTLSeconds, projector: currentRoom.actor.projector,
+		}
 	}
 	m.mu.Unlock()
 	if currentRoom != nil && currentRoom.cancel != nil {

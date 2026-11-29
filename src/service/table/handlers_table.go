@@ -76,6 +76,13 @@ func (a *Actor) handleLeaveSeat(ctx context.Context, userId int64, now int64) Er
 	}
 	if a.handActive() {
 		a.markPendingLeave(ctx, seatIndex, now)
+		if !a.hasActiveHuman() {
+			a.beginClosing(ctx, now)
+		}
+		return nil
+	}
+	if a.table.HumanCount() == 1 {
+		a.markPendingLeave(ctx, seatIndex, now)
 		return nil
 	}
 	return a.releaseSeat(ctx, seatIndex, now)
@@ -85,7 +92,23 @@ func (a *Actor) handleEndTable(ctx context.Context, userId int64, now int64) Err
 	if err := a.requireHost(userId); err != nil {
 		return err
 	}
-	return a.closeTable(ctx, now)
+	a.beginClosing(ctx, now)
+	return nil
+}
+
+func (a *Actor) beginClosing(ctx context.Context, now int64) {
+	if err := a.closeTable(ctx, now); err != nil {
+		log.CtxErrorFmt(ctx, "close table %s: %v", a.table.Id, err)
+	}
+}
+
+func (a *Actor) hasActiveHuman() bool {
+	for _, seat := range a.table.Seats {
+		if seat.Occupied() && !seat.IsBot && !seat.PendingLeave {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Actor) handleAddBot(userId int64, payload *value.AddBotCommand, now int64) Error {
@@ -272,29 +295,36 @@ func (a *Actor) closeOpenStints(ctx context.Context, now int64) Error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return a.deps.CloseTable(ctx, txn.TableCloseParam{StintIds: ids, Now: now})
+	closeCtx, cancel := context.WithTimeout(ctx, settlementPersistTimeout)
+	defer cancel()
+	return a.deps.CloseTable(closeCtx, txn.TableCloseParam{StintIds: ids, Now: now})
 }
 
 func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 	if a.closed {
 		return status_code.TableNotFound.ToError("table closed")
 	}
+	a.table.Closing = true
+	a.closeRetryAt = now + releaseRetryDelaySeconds
 	if current := a.table.Hand; current != nil && current.Phase != constant.HandPhaseEnded {
 		if _, err := a.settle.Settle(a.table, constant.HandEndReasonTableClosed, now, a); err != nil {
 			log.CtxErrorFmt(ctx, "settle table %s on close: %v", a.table.Id, err)
 		}
 	}
+	a.retryPendingSettlements(ctx, now, false)
 	a.captureSettlement(ctx, now)
-	a.retryPendingSettlements(ctx, now, true)
 	if a.hasPendingSettlement() {
+		a.syncMeta()
 		return status_code.InternalError.ToError("settlement is not persisted")
 	}
 	if err := a.closeOpenStints(ctx, now); err != nil {
+		a.syncMeta()
 		return err
 	}
 	if a.table.PreHandActive() {
 		a.table.PreHand = nil
 	}
+	a.table.Closing = false
 	a.closed = true
 	a.Emit(constant.EventKindTableEnded, &value.TableEndedEvent{})
 

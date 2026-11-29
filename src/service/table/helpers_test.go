@@ -142,6 +142,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	var tableSeq, handSeq, stintSeq, wallSeq atomic.Int64
 	deps := Deps{
 		Now:          clock.Load,
+		BotDelay:     func() time.Duration { return 0 },
+		DiceHold:     func() time.Duration { return 0 },
 		TickInterval: 2 * time.Millisecond,
 		LoadConfig: func() (*entity.TableConfig, error) {
 			return cfg, nil

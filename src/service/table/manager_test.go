@@ -2,13 +2,111 @@ package table
 
 import (
 	"context"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
+	"mahjong/src/manager/dal/txn"
 )
+
+func TestManagerKeepsJoinReservationUntilActorFinishes(t *testing.T) {
+	env := newTestEnv(t)
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	env.deps.CreateStint = func(ctx context.Context, param txn.StintCreateParam) value.Error {
+		if param.Stint.UserId == 200 && param.Stint.TableId == "table-1" {
+			close(entered)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+				return status_code.RequestCanceled.ToError("create stint canceled")
+			}
+		}
+		return env.persist.createStint(ctx, param)
+	}
+	manager := startManager(t, env, 2)
+	var once sync.Once
+	finishJoin := func() { once.Do(func() { close(resume) }) }
+	defer finishJoin()
+	first := createTable(t, manager, 100, 0)
+	manager.mu.Lock()
+	actor := manager.rooms[first.TableId].actor
+	manager.mu.Unlock()
+
+	joinCtx, cancelJoin := context.WithCancel(context.Background())
+	defer cancelJoin()
+	joined := make(chan value.Error, 1)
+	go func() {
+		_, err := manager.Submit(joinCtx, value.Command{
+			Seq: 1, UserId: 200, TableId: first.TableId, Payload: &value.JoinSeatCommand{},
+		})
+		joined <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("join did not reach persistence")
+	}
+	cancelJoin()
+	requireCode(t, <-joined, status_code.RequestCanceled)
+	_, err := manager.Create(context.Background(), 200, value.CreateTableOptions{})
+	requireCode(t, err, status_code.AlreadyExists)
+
+	readyCtx, cancelReady := context.WithCancel(context.Background())
+	defer cancelReady()
+	ready := make(chan value.Error, 1)
+	go func() {
+		_, err := manager.Submit(readyCtx, value.Command{
+			Seq: 1, UserId: 100, TableId: first.TableId, Payload: &value.StartHandCommand{},
+		})
+		ready <- err
+	}()
+	waitUntil(t, time.Second, "ready command to be queued", func() bool { return len(actor.commands) > 0 })
+	cancelReady()
+	requireCode(t, <-ready, status_code.RequestCanceled)
+
+	finishJoin()
+	view := viewManager(t, manager, 200, first.TableId)
+	if view.MySeat != 1 || view.Seats[0].Ready {
+		t.Fatalf("join did not settle or canceled command executed: %+v", view.Seats)
+	}
+	if current := viewManager(t, manager, 200, ""); current.TableId != first.TableId {
+		t.Fatalf("join did not update the manager's current table: %+v", current)
+	}
+}
+
+func TestManagerRecyclesEmptyRoomAndKeepsTableNumbersIncreasing(t *testing.T) {
+	env := newTestEnv(t)
+	env.deps.NewTableId = nil
+	manager := startManager(t, env, 1)
+	for number := 1; number <= 2; number++ {
+		created := createTable(t, manager, 100, 3)
+		if created.TableId != strconv.Itoa(number) {
+			t.Fatalf("table number = %q, want %d", created.TableId, number)
+		}
+		result, err := submitManager(t, manager, 100, created.TableId, 1, &value.LeaveSeatCommand{})
+		requireNoError(t, err)
+		if !result.View.TableEnded {
+			t.Fatal("table with no remaining humans was not closed")
+		}
+	}
+}
+
+func TestManagerStartsAfterHighestStoredTableNumber(t *testing.T) {
+	env := newTestEnv(t)
+	env.deps.NewTableId = nil
+	env.deps.TableIdFloor = 41
+	manager := startManager(t, env, 2)
+	first := createTable(t, manager, 100, 0)
+	second := createTable(t, manager, 200, 0)
+	if first.TableId != "42" || second.TableId != "43" {
+		t.Fatalf("got table numbers %s and %s after floor 41, want 42 and 43", first.TableId, second.TableId)
+	}
+}
 
 func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 	env := newTestEnv(t)
@@ -100,8 +198,28 @@ func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 	}
 }
 
-func TestManagerBotHandAndPendingLeaveClosesTable(t *testing.T) {
+func TestManagerClosesDuringDiceIfLastHumanLeaves(t *testing.T) {
 	env := newTestEnv(t)
+	manager := startManager(t, env, 1)
+	created := createTable(t, manager, 100, 3)
+	ready, err := submitManager(t, manager, 100, created.TableId, 1, &value.StartHandCommand{})
+	requireNoError(t, err)
+	if ready.View.PreHand == nil || ready.View.Hand != nil {
+		t.Fatal("expected dice phase before the hand was dealt")
+	}
+	left, err := submitManager(t, manager, 100, created.TableId, 2, &value.LeaveSeatCommand{})
+	requireNoError(t, err)
+	if !left.View.TableEnded || left.View.Hand != nil || left.View.PreHand != nil {
+		t.Fatalf("table did not close without settling an undealt hand: %+v", left.View)
+	}
+	if lobby := viewManager(t, manager, 100, ""); lobby.TableId != "" {
+		t.Fatalf("last human did not return to lobby: %+v", lobby)
+	}
+}
+
+func TestManagerBotHandAndDisconnectClosesTable(t *testing.T) {
+	env := newTestEnv(t)
+	env.cfg.PendingLeaveActionDelaySeconds = 0
 	rolls := [][2]int{{6, 6}, {1, 2}, {2, 2}, {2, 3}, {3, 3}}
 	env.deps.RollDice = func() ([2]int, value.Error) {
 		dice := rolls[0]
@@ -157,16 +275,7 @@ func TestManagerBotHandAndPendingLeaveClosesTable(t *testing.T) {
 		t.Fatalf("expected dingque accepted")
 	}
 
-	leaveResult, err := submitManager(t, manager, 100, tableId, 6, &value.LeaveSeatCommand{})
-	requireNoError(t, err)
-	if !leaveResult.Accepted || leaveResult.View == nil || leaveResult.View.Hand == nil {
-		t.Fatalf("unexpected leave result %+v", leaveResult)
-	}
-	if !leaveResult.View.Seats[0].PendingLeave {
-		t.Fatalf("expected pending leave for host, got %+v", leaveResult.View.Seats[0])
-	}
-
-	env.clock.Add(5)
+	env.clock.Add(int64(env.cfg.DisconnectLeaveSeconds))
 
 	waitUntil(t, 10*time.Second, "table closure after pending leave", func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)

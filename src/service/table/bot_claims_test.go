@@ -92,6 +92,33 @@ func (d *advancedBotDecider) contextErrors() []error {
 	return append([]error(nil), d.ctxErrs...)
 }
 
+func TestBotWaitCapsDecisionAndUsesFallback(t *testing.T) {
+	env := newTestEnv(t)
+	delay := 500 * time.Millisecond
+	env.deps.BotDelay = func() time.Duration { return delay }
+	env.deps.BotDecider = &advancedBotDecider{delay: 3 * time.Second}
+	actor, _ := env.newActor(100, 3)
+	startLegacyActorHand(t, actor)
+	current := actor.table.Hand
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	start := time.Now()
+	actor.launchBot(ctx, "test-dingque", 1, current, bot.TaskKindDingque, "", current.DingqueDeadline)
+	select {
+	case result := <-actor.internals:
+		if time.Since(start) < delay || !errors.Is(result.err, context.DeadlineExceeded) {
+			t.Fatalf("bot budget was ignored: %+v", result)
+		}
+		actor.handleBotResult(ctx, result)
+	case <-time.After(2 * time.Second):
+		t.Fatal("bot waited for the slow decider")
+	}
+	if !current.PlayerAt(1).HasDingque {
+		t.Fatal("bot did not use the mechanical decision after its budget elapsed")
+	}
+}
+
 func TestActorAdvancedBotPongClaim(t *testing.T) {
 	wall := claimRiggedWall(t,
 		claimHands(t, claimPongDealerHand, claimPongSeatHand, claimTongHandA, claimTongHandB),

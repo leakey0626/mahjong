@@ -23,10 +23,11 @@ type CreateTableOptions struct {
 
 // ViewQueryParam 是查询牌桌视图的入参。
 type ViewQueryParam struct {
-	UserId   int64
-	TableId  string
-	SinceSeq int64
-	Snapshot bool
+	UserId        int64
+	TableId       string
+	SinceSeq      int64
+	Snapshot      bool
+	SpectatorSeat *int // -1 selects the first occupied seat.
 }
 
 // TableEndView 是牌桌关闭后保留一段时间的墓碑视图。

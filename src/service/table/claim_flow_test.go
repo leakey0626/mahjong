@@ -366,6 +366,7 @@ func TestActorClaimTimeout(t *testing.T) {
 func TestActorBotAutoPassesClaimWindow(t *testing.T) {
 	wall := claimRiggedWall(t, claimHands(t, claimPongDealerHand, claimPongSeatHand, claimTongHandA, claimTongHandB), claimTile(constant.SuitTiao, 9), claimTile(constant.SuitTiao, 9))
 	env := newSichuanClaimEnv(t, wall)
+	env.deps.BotDelay = func() time.Duration { return 500 * time.Millisecond }
 	actor, _ := env.newActor(100, 3)
 	dealerView := startBotClaimHand(t, actor)
 	handId := dealerView.Hand.HandId
@@ -376,16 +377,18 @@ func TestActorBotAutoPassesClaimWindow(t *testing.T) {
 		ViewSeq: dealerView.Seq,
 	})
 	requireNoError(t, err)
-	if result.View.Hand == nil || result.View.Hand.Phase != constant.HandPhasePlaying || result.View.Hand.ActingSeat != 1 {
-		t.Fatalf("bot window did not auto pass: %+v", result.View.Hand)
+	if result.View.Hand == nil || result.View.Hand.Phase != constant.HandPhaseClaiming || result.View.Hand.ClaimWindow == nil {
+		t.Fatalf("bot window was not shown before auto-pass: %+v", result.View.Hand)
 	}
-	if result.View.Hand.ClaimWindow != nil {
-		t.Fatalf("bot claim window still open: %+v", result.View.Hand.ClaimWindow)
+	var view *value.TableView
+	waitUntil(t, 2*time.Second, "delayed bot pass", func() bool {
+		view = viewActor(t, actor, 100)
+		return view.Hand.Phase == constant.HandPhasePlaying && view.Hand.ActingSeat == 1 && view.Hand.ClaimWindow == nil
+	})
+	if view.Hand.LastDiscard == nil || !view.Hand.LastDiscard.Tile.Equal(claimTile(constant.SuitWan, 5)) {
+		t.Fatalf("bot pass did not preserve discard: %+v", view.Hand.LastDiscard)
 	}
-	if result.View.Hand.LastDiscard == nil || !result.View.Hand.LastDiscard.Tile.Equal(claimTile(constant.SuitWan, 5)) {
-		t.Fatalf("bot pass did not preserve discard: %+v", result.View.Hand.LastDiscard)
-	}
-	bot := result.View.Hand.Players[1]
+	bot := view.Hand.Players[1]
 	if !bot.IsBot || bot.TileCount != constant.HandSize+1 || len(bot.Melds) != 0 {
 		t.Fatalf("bot claimed or missed draw: %+v", bot)
 	}

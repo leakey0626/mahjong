@@ -17,6 +17,12 @@ func toEventDTO(event value.Event) httpapi.EventDTO {
 
 func toEventPayload(payload value.EventPayload) any {
 	switch current := payload.(type) {
+	case *value.AvatarInteractionEvent:
+		return httpapi.AvatarInteractionPayload{
+			InteractionKind: current.InteractionKind, SourceUserId: current.SourceUserId, TargetUserId: current.TargetUserId,
+			SourceNickname: current.SourceNickname, TargetNickname: current.TargetNickname,
+			OccurredAtMS: current.OccurredAtMS, Text: current.Text,
+		}
 	case *value.TableCreatedEvent:
 		return httpapi.TableCreatedPayload{HostSeat: current.HostSeat, HostUserId: current.HostUserId}
 	case *value.PlayerSeatedEvent:

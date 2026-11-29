@@ -22,6 +22,8 @@ type TableViewDTO struct {
 	HostSeat       int             `json:"host_seat"`
 	HostUserId     int64           `json:"host_user_id"`
 	MySeat         int             `json:"my_seat"`
+	SpectatorSeat  *int            `json:"spectator_seat_index,omitempty"`
+	TableClosing   bool            `json:"table_closing,omitempty"`
 	Seats          []SeatViewDTO   `json:"seats"`
 	Hand           *HandViewDTO    `json:"hand"`
 	PreHand        *PreHandViewDTO `json:"prehand,omitempty"`
@@ -29,18 +31,22 @@ type TableViewDTO struct {
 	Config         *TableConfigDTO `json:"config"`
 	MyCoins        *int64          `json:"my_coins,omitempty"`
 	Events         []EventDTO      `json:"events"`
+
+	AvatarGiftCooldownMS int64 `json:"avatar_gift_cooldown_ms"`
 }
 
 // PreHandViewDTO 是发牌前的公开掷骰状态。
 type PreHandViewDTO struct {
-	HandId            string        `json:"hand_id"`
-	Stage             int64         `json:"stage"`
-	DealerSeat        int           `json:"dealer_seat"`
-	RollingSeat       int           `json:"rolling_seat"`
-	Round             int           `json:"round"`
-	Deadline          int64         `json:"deadline"`
-	Rolls             []DiceRollDTO `json:"rolls"`
-	ExchangeDirection *int64        `json:"exchange_direction,omitempty"`
+	HandId               string        `json:"hand_id"`
+	Stage                int64         `json:"stage"`
+	DealerSeat           int           `json:"dealer_seat"`
+	RollingSeat          int           `json:"rolling_seat"`
+	Rolling              bool          `json:"rolling,omitempty"`
+	AnimationRemainingMS int64         `json:"animation_remaining_ms,omitempty"`
+	Round                int           `json:"round"`
+	Deadline             int64         `json:"deadline"`
+	Rolls                []DiceRollDTO `json:"rolls"`
+	ExchangeDirection    *int64        `json:"exchange_direction,omitempty"`
 }
 
 // DiceRollDTO 是某个座位的公开掷骰结果。

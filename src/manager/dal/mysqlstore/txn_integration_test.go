@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
 	"mahjong/src/domain/entity"
+	"mahjong/src/manager/dal/repo/stint"
 	"mahjong/src/manager/dal/txn"
 )
 
@@ -76,6 +78,35 @@ func openIntegrationDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	return db
+}
+
+func TestMaxNumericTableIdIntegration(t *testing.T) {
+	db := openIntegrationDB(t)
+	repo := stint.NewSQLRepo(db)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	previous, err := repo.MaxNumericTableId(ctx)
+	if err != nil {
+		t.Fatalf("read initial maximum: %v", err)
+	}
+	prefix := fmt.Sprintf("it-table-number-%d-", time.Now().UnixNano())
+	t.Cleanup(func() { db.ExecContext(context.Background(), "DELETE FROM stints WHERE id LIKE ?", prefix+"%") })
+	for i, tableId := range []string{
+		strconv.FormatUint(previous+7, 10),
+		strconv.FormatUint(previous+12, 10),
+		"table-999999999999",
+		"999999999999suffix",
+		"-999999999999",
+	} {
+		if _, err := db.ExecContext(ctx,
+			"INSERT INTO stints (id, table_id, user_id, seat_index, start_time, end_time, create_time, modify_time) VALUES (?, ?, 100, 0, 1, 2, 1, 1)",
+			prefix+strconv.Itoa(i), tableId); err != nil {
+			t.Fatalf("insert historical stint: %v", err)
+		}
+	}
+	if highest, err := repo.MaxNumericTableId(ctx); err != nil || highest != previous+12 {
+		t.Fatalf("highest numeric table id = %d with error %v, want %d", highest, err, previous+12)
+	}
 }
 
 func TestTxnSettleHandIntegration(t *testing.T) {

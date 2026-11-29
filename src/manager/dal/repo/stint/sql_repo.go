@@ -54,6 +54,19 @@ func (r *sqlRepo) MGetOpen(ctx context.Context) ([]*entity.Stint, value.Error) {
 	return r.queryStints(ctx, "SELECT "+stintColumns+" FROM stints WHERE end_time = 0 ORDER BY start_time")
 }
 
+func (r *sqlRepo) MaxNumericTableId(ctx context.Context) (uint64, value.Error) {
+	var highest uint64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(CAST(table_id AS UNSIGNED)), 0)
+		FROM stints
+		WHERE table_id REGEXP '^[1-9][0-9]{0,19}$'
+	`).Scan(&highest)
+	if err != nil {
+		return 0, dalinternal.SQLInternal("load highest numeric table id", err)
+	}
+	return highest, nil
+}
+
 func (r *sqlRepo) MGetByTableId(ctx context.Context, tableId string) ([]*entity.Stint, value.Error) {
 	return r.queryStints(ctx, "SELECT "+stintColumns+" FROM stints WHERE table_id = ? ORDER BY start_time", tableId)
 }

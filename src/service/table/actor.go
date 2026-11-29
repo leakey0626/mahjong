@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"time"
 
@@ -30,12 +31,15 @@ type actorReply struct {
 }
 
 type actorRequest struct {
-	kind     actorRequestKind
-	command  value.Command
-	viewerId int64
-	sinceSeq int64
-	snapshot bool
-	reply    chan actorReply
+	kind          actorRequestKind
+	ctx           context.Context
+	command       value.Command
+	viewerId      int64
+	sinceSeq      int64
+	snapshot      bool
+	spectatorSeat []*int
+	complete      func(actorReply)
+	reply         chan actorReply
 }
 
 // Actor 串行处理一张牌桌的命令、视图与内部事件，独占牌桌运行时状态。
@@ -50,7 +54,7 @@ type Actor struct {
 	settle    *hand.SettleService
 
 	sequences map[int64]int64
-	results   map[int64]map[int64]commandRecord
+	results   map[int64]commandRecord
 	stateSeq  int64
 
 	commands  chan actorRequest
@@ -65,6 +69,9 @@ type Actor struct {
 	botPending         map[string]struct{}
 	pendingSince       map[int]int64
 	releaseRetryAt     int64
+	closeRetryAt       int64
+	diceAnimationUntil time.Time
+	botExchangeAt      [constant.SeatCount]time.Time
 
 	endedSettlement    *value.Settlement
 	capturedHandId     string
@@ -72,6 +79,7 @@ type Actor struct {
 	pendingSettlements map[string]*pendingSettlement
 	lastSeenSeq        map[int64]int64
 	finalViews         map[int64]*value.TableView
+	avatarGiftReadyAt  map[int64]time.Time
 }
 
 // NewActor 构造单张牌桌的 actor；调用 Bootstrap 后才可通过 Run 开始处理请求。
@@ -88,7 +96,7 @@ func NewActor(deps Deps, table *entity.Table, bus eventbus.Bus, callbacks Callba
 		actions:            hand.NewActionService(deps.Rules, settle),
 		settle:             settle,
 		sequences:          make(map[int64]int64),
-		results:            make(map[int64]map[int64]commandRecord),
+		results:            make(map[int64]commandRecord),
 		commands:           make(chan actorRequest, 32),
 		internals:          make(chan internalEvent, 32),
 		done:               make(chan struct{}),
@@ -183,37 +191,52 @@ func (a *Actor) Abort(ctx context.Context) {
 
 // Submit 将命令投递给 actor 并等待结果。
 func (a *Actor) Submit(ctx context.Context, command value.Command) (value.CommandResult, value.Error) {
+	return a.submit(ctx, command, nil)
+}
+
+func (a *Actor) submit(ctx context.Context, command value.Command, complete func(actorReply)) (value.CommandResult, value.Error) {
 	reply := make(chan actorReply, 1)
-	request := actorRequest{kind: actorRequestSubmit, command: command, reply: reply}
+	request := actorRequest{kind: actorRequestSubmit, ctx: ctx, command: command, reply: reply, complete: complete}
+	canceled := status_code.RequestCanceled.ToError("command canceled")
+	closed := status_code.TableNotFound.ToError("table closed")
 	select {
 	case a.commands <- request:
 	case <-ctx.Done():
-		return value.CommandResult{}, status_code.RequestCanceled.ToError("command canceled")
+		if complete != nil {
+			complete(actorReply{err: canceled})
+		}
+		return value.CommandResult{}, canceled
 	case <-a.done:
-		return value.CommandResult{}, status_code.TableNotFound.ToError("table closed")
+		if complete != nil {
+			complete(actorReply{err: closed})
+		}
+		return value.CommandResult{}, closed
 	}
+	var result actorReply
 	select {
-	case result := <-reply:
-		return result.result, result.err
+	case result = <-reply:
 	case <-ctx.Done():
-		return value.CommandResult{}, status_code.RequestCanceled.ToError("command canceled")
+		return value.CommandResult{}, canceled
 	case <-a.done:
 		select {
-		case result := <-reply:
-			return result.result, result.err
+		case result = <-reply:
 		default:
-			return value.CommandResult{}, status_code.TableNotFound.ToError("table closed")
+			return value.CommandResult{}, closed
 		}
 	}
+	result.result.View = a.projector.withUsers(ctx, result.result.View)
+	return result.result, result.err
 }
 
 // View 返回指定观察者的增量视图。
-func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64, snapshot bool) (*value.TableView, value.Error) {
+func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64, snapshot bool, spectatorSeat ...*int) (*value.TableView, value.Error) {
 	if viewerId <= 0 || viewerId >= constant.BotUserIDBase {
 		return nil, status_code.PermissionDenied.ToError("invalid viewer")
 	}
 	reply := make(chan actorReply, 1)
-	request := actorRequest{kind: actorRequestView, viewerId: viewerId, sinceSeq: sinceSeq, snapshot: snapshot, reply: reply}
+	request := actorRequest{
+		kind: actorRequestView, ctx: ctx, viewerId: viewerId, sinceSeq: sinceSeq, snapshot: snapshot, spectatorSeat: spectatorSeat, reply: reply,
+	}
 	select {
 	case a.commands <- request:
 	case <-ctx.Done():
@@ -223,13 +246,13 @@ func (a *Actor) View(ctx context.Context, viewerId int64, sinceSeq int64, snapsh
 	}
 	select {
 	case result := <-reply:
-		return result.view, result.err
+		return a.projector.withUsers(ctx, result.view), result.err
 	case <-ctx.Done():
 		return nil, status_code.RequestCanceled.ToError("view canceled")
 	case <-a.done:
 		select {
 		case result := <-reply:
-			return result.view, result.err
+			return a.projector.withUsers(ctx, result.view), result.err
 		default:
 			return nil, status_code.TableNotFound.ToError("table closed")
 		}
@@ -318,6 +341,10 @@ func (a *Actor) Emit(kind constant.EventKind, payload value.EventPayload) {
 }
 
 func (a *Actor) handleRequest(ctx context.Context, request actorRequest) {
+	if request.ctx.Err() != nil {
+		request.respond(actorReply{err: status_code.RequestCanceled.ToError("request canceled")})
+		return
+	}
 	if request.kind == actorRequestView {
 		if a.closed {
 			request.reply <- actorReply{err: status_code.TableNotFound.ToError("table closed")}
@@ -331,11 +358,18 @@ func (a *Actor) handleRequest(ctx context.Context, request actorRequest) {
 		if request.snapshot {
 			sinceSeq = a.bus.Seq()
 		}
-		request.reply <- actorReply{view: a.project(ctx, request.viewerId, sinceSeq, now)}
+		request.respond(actorReply{view: a.project(ctx, request.viewerId, sinceSeq, now, request.spectatorSeat...)})
 		return
 	}
 	result, err := a.handleCommand(ctx, request.command)
-	request.reply <- actorReply{result: result, err: err}
+	request.respond(actorReply{result: result, err: err})
+}
+
+func (request actorRequest) respond(reply actorReply) {
+	if request.complete != nil {
+		request.complete(reply)
+	}
+	request.reply <- reply
 }
 
 func (a *Actor) handleCommand(ctx context.Context, command value.Command) (value.CommandResult, value.Error) {
@@ -358,20 +392,20 @@ func (a *Actor) handleCommand(ctx context.Context, command value.Command) (value
 	}
 	if watermark, ok := a.sequences[command.UserId]; ok {
 		if command.Seq == watermark {
-			if record, found := a.results[command.UserId][command.Seq]; found {
+			if record, found := a.results[command.UserId]; found && reflect.DeepEqual(record.payload, command.Payload) {
 				return record.result, record.err
 			}
-			return empty, status_code.StaleSequence.ToError("command result expired")
+			return empty, status_code.StaleSequence.ToError("sequence already used by another command")
 		}
 		if command.Seq < watermark {
 			return empty, status_code.StaleSequence.ToError("stale command sequence")
 		}
 	}
 
-	beforeSeq := a.bus.Seq()
-	if a.results[command.UserId] == nil {
-		a.results[command.UserId] = make(map[int64]commandRecord)
+	if a.table.Closing {
+		return empty, status_code.ActionNotAllowed.ToError("table is closing")
 	}
+	beforeSeq := a.bus.Seq()
 	a.sequences[command.UserId] = command.Seq
 
 	err := a.dispatch(ctx, command, now)
@@ -389,10 +423,7 @@ func (a *Actor) handleCommand(ctx context.Context, command value.Command) (value
 	}
 	result.View = a.project(ctx, command.UserId, beforeSeq, now)
 	if watermark, ok := a.sequences[command.UserId]; ok && watermark == command.Seq {
-		if a.results[command.UserId] == nil {
-			a.results[command.UserId] = make(map[int64]commandRecord)
-		}
-		a.results[command.UserId][command.Seq] = commandRecord{result: result, err: err}
+		a.results[command.UserId] = commandRecord{payload: command.Payload, result: result, err: err}
 	}
 	return result, err
 }
@@ -426,12 +457,14 @@ func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) 
 		return a.handleClaim(command.UserId, payload, now)
 	case *value.PassCommand:
 		return a.handlePass(command.UserId, payload, now)
+	case *value.AvatarInteractionCommand:
+		return a.handleAvatarInteraction(command.UserId, payload)
 	default:
 		return status_code.ParamInvalid.ToError("unknown command kind")
 	}
 }
 
-func (a *Actor) project(ctx context.Context, viewerId int64, sinceSeq int64, now int64) *value.TableView {
+func (a *Actor) project(_ context.Context, viewerId int64, sinceSeq int64, now int64, spectatorSeat ...*int) *value.TableView {
 	var settlement *value.Settlement
 	if current := a.table.Hand; current != nil && current.Phase == constant.HandPhaseEnded {
 		settlement = a.settlementFor(current.Id)
@@ -442,8 +475,8 @@ func (a *Actor) project(ctx context.Context, viewerId int64, sinceSeq int64, now
 		myCoins = &current
 	}
 	nextCommandSeq := a.sequences[viewerId] + 1
-	view := a.projector.Project(
-		ctx,
+	a.updateDiceAnimationView()
+	view := a.projector.projectSnapshot(
 		a.table,
 		viewerId,
 		nextCommandSeq,
@@ -452,8 +485,10 @@ func (a *Actor) project(ctx context.Context, viewerId int64, sinceSeq int64, now
 		a.closed,
 		settlement,
 		myCoins,
-		a.bus.Since(sinceSeq),
+		a.avatarEventsSince(sinceSeq),
+		spectatorSeat...,
 	)
+	view.AvatarGiftCooldownMS = a.avatarGiftCooldownMS(viewerId)
 	if viewerId > 0 && viewerId < constant.BotUserIDBase {
 		a.lastSeenSeq[viewerId] = view.Seq
 	}

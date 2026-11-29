@@ -15,6 +15,7 @@ type Table struct {
 	Id         string
 	Config     *TableConfig
 	Status     constant.TableStatus
+	Closing    bool
 	HostUserId int64
 	HostSeat   int
 	Seats      [constant.SeatCount]*Seat

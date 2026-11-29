@@ -16,6 +16,9 @@ type CommandRequest struct {
 	ClaimKind   int64     `json:"claim_kind,omitempty"`
 	FromSeat    int       `json:"from_seat,omitempty"`
 	WindowId    string    `json:"window_id,omitempty"`
+
+	InteractionKind string `json:"interaction_kind,omitempty"`
+	TargetUserId    int64  `json:"target_user_id,omitempty"`
 }
 
 // CommandResultDTO 是命令执行结果。

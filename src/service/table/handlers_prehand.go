@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"time"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
@@ -73,6 +74,8 @@ func (a *Actor) startHand(now int64) Error {
 	}
 	a.table.PreHand = preparation
 	a.table.Status = constant.TableStatusRunning
+	a.diceAnimationUntil = time.Time{}
+	a.botExchangeAt = [constant.SeatCount]time.Time{}
 	return nil
 }
 
@@ -93,6 +96,9 @@ func (a *Actor) handleRollDice(userId int64, payload *value.RollDiceCommand, now
 	}
 	if current.RollingSeat != seatIndex {
 		return status_code.NotActingPlayer.ToError("seat is not rolling dice")
+	}
+	if !a.diceAnimationUntil.IsZero() {
+		return status_code.ActionNotAllowed.ToError("dice roll is still being shown")
 	}
 	if now >= current.Deadline {
 		return status_code.ActionNotAllowed.ToError("dice deadline passed")
@@ -124,25 +130,35 @@ func (a *Actor) rollDice(current *entity.PreHand, now int64, forced bool) Error 
 		HandId: current.HandId, SeatIndex: roll.SeatIndex, Stage: roll.Stage,
 		Round: roll.Round, Dice: roll.Dice, Forced: forced,
 	})
+	current.Rolling = false
+	if hold := a.deps.DiceHold(); hold > 0 {
+		a.diceAnimationUntil = a.deps.NowTime().Add(hold)
+		a.schedulePreparation(hold)
+		return nil
+	}
+	a.finishDiceRoll(current, dice, now)
+	return nil
+}
 
+func (a *Actor) finishDiceRoll(current *entity.PreHand, dice [2]int, now int64) {
 	if current.Stage == constant.PreHandRollExchange {
 		direction, ok := exchangeDirectionFromTotal(dice[0] + dice[1])
 		if !ok {
 			current.Deadline = now + constant.DiceTimeoutSeconds
-			return nil
+			return
 		}
 		current.ExchangeDirection = direction
 		current.Stage = constant.PreHandDiceComplete
 		current.RollingSeat = -1
 		current.Deadline = 0
-		return nil
+		return
 	}
 
 	current.RoundIndex++
 	current.Deadline = now + constant.DiceTimeoutSeconds
 	if current.RoundIndex < len(current.RoundSeats) {
 		current.RollingSeat = current.RoundSeats[current.RoundIndex]
-		return nil
+		return
 	}
 
 	roundRolls := current.Rolls[len(current.Rolls)-len(current.RoundSeats):]
@@ -152,7 +168,7 @@ func (a *Actor) rollDice(current *entity.PreHand, now int64, forced bool) Error 
 		current.RoundSeats = highestSeats
 		current.RoundIndex = 0
 		current.RollingSeat = highestSeats[0]
-		return nil
+		return
 	}
 	current.DealerSeat = highestSeats[0]
 	current.RollingSeat = current.DealerSeat
@@ -160,7 +176,15 @@ func (a *Actor) rollDice(current *entity.PreHand, now int64, forced bool) Error 
 	current.Round = 0
 	current.RoundSeats = nil
 	current.RoundIndex = 0
-	return nil
+}
+
+func (a *Actor) updateDiceAnimationView() {
+	if current := a.table.PreHand; current != nil {
+		current.AnimationRemainingMS = 0
+		if !a.diceAnimationUntil.IsZero() {
+			current.AnimationRemainingMS = max(1, a.diceAnimationUntil.Sub(a.deps.NowTime()).Milliseconds())
+		}
+	}
 }
 
 func exchangeDirectionFromTotal(total int) (constant.ExchangeDirection, bool) {
@@ -222,21 +246,15 @@ func (a *Actor) advancePreparation(ctx context.Context, now int64) {
 		if a.allReady() && !a.hasPendingSettlement() {
 			if err := a.startHand(now); err != nil {
 				log.CtxErrorFmt(ctx, "prepare hand table %s: %v", a.table.Id, err)
+			} else if a.table.SeatAt(a.table.PreHand.RollingSeat).IsBot {
+				a.queueBotDice(a.table.PreHand, a.deps.NowTime())
 			}
 		}
 		return
 	}
 	if a.table.PreHandActive() {
 		current := a.table.PreHand
-		if current.Stage != constant.PreHandDiceComplete {
-			seat := current.RollingSeat
-			roller := a.table.SeatAt(seat)
-			if roller.IsBot || now >= current.Deadline || a.pendingDeadlineDue(seat, now) {
-				if err := a.rollDice(current, now, !roller.IsBot); err != nil {
-					log.CtxErrorFmt(ctx, "roll dice table %s seat %d: %v", a.table.Id, seat, err)
-				}
-			}
-		}
+		a.advanceDice(ctx, current, now)
 		if current.Stage == constant.PreHandDiceComplete && now >= current.Deadline {
 			if err := a.start.StartExchange(a.table, current.HandId, now, a); err != nil {
 				current.Deadline = now + 1
@@ -258,10 +276,80 @@ func (a *Actor) advancePreparation(ctx context.Context, now int64) {
 		if len(player.ExchangeTiles) != 0 {
 			continue
 		}
-		if player.IsBot || now >= current.ExchangeDeadline || a.pendingDeadlineDue(seat, now) {
+		if (player.IsBot && a.botExchangeDue(seat)) || now >= current.ExchangeDeadline || a.pendingDeadlineDue(seat, now) {
 			if err := a.start.AutoExchange(a.table, seat, !player.IsBot, now, a); err != nil {
 				log.CtxErrorFmt(ctx, "auto exchange table %s seat %d: %v", a.table.Id, seat, err)
 			}
 		}
 	}
+}
+
+func (a *Actor) advanceDice(ctx context.Context, current *entity.PreHand, now int64) {
+	if current.Stage == constant.PreHandDiceComplete {
+		return
+	}
+	clock := a.deps.NowTime()
+	if !a.diceAnimationUntil.IsZero() {
+		if clock.Before(a.diceAnimationUntil) {
+			return
+		}
+		a.diceAnimationUntil = time.Time{}
+		if !current.Rolling {
+			a.finishDiceRoll(current, current.Rolls[len(current.Rolls)-1].Dice, now)
+			if current.Stage != constant.PreHandDiceComplete && a.table.SeatAt(current.RollingSeat).IsBot {
+				a.queueBotDice(current, clock)
+			}
+			return
+		}
+		current.Rolling = false
+	} else {
+		seat := current.RollingSeat
+		roller := a.table.SeatAt(seat)
+		if roller.IsBot {
+			if a.queueBotDice(current, clock) {
+				return
+			}
+		} else if now < current.Deadline && !a.pendingDeadlineDue(seat, now) {
+			return
+		}
+	}
+	seat := current.RollingSeat
+	if err := a.rollDice(current, now, !a.table.SeatAt(seat).IsBot); err != nil {
+		log.CtxErrorFmt(ctx, "roll dice table %s seat %d: %v", a.table.Id, seat, err)
+	}
+}
+
+func (a *Actor) queueBotDice(current *entity.PreHand, clock time.Time) bool {
+	delay := a.deps.BotDelay()
+	if delay <= 0 {
+		return false
+	}
+	current.Rolling = true
+	a.diceAnimationUntil = clock.Add(delay)
+	a.schedulePreparation(delay)
+	return true
+}
+
+func (a *Actor) botExchangeDue(seat int) bool {
+	clock := a.deps.NowTime()
+	if a.botExchangeAt[seat].IsZero() {
+		delay := a.deps.BotDelay()
+		a.botExchangeAt[seat] = clock.Add(delay)
+		a.schedulePreparation(delay)
+	}
+	return !clock.Before(a.botExchangeAt[seat])
+}
+
+func (a *Actor) schedulePreparation(delay time.Duration) {
+	runCtx := a.runCtx
+	if runCtx == nil || delay <= 0 {
+		return
+	}
+	time.AfterFunc(delay, func() {
+		select {
+		case a.internals <- internalEvent{kind: internalKindPreparation}:
+		case <-runCtx.Done():
+		case <-a.done:
+		}
+	})
 }

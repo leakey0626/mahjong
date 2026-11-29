@@ -84,19 +84,24 @@ func (m *Module) Init() error {
 		return fmt.Errorf("open storage: %w", err)
 	}
 	reconcileOpenStints(ctx, bundle.Core)
+	tableIdFloor, floorErr := bundle.Core.Stints().MaxNumericTableId(ctx)
+	if floorErr != nil {
+		return errors.Join(fmt.Errorf("load table number sequence: %w", floorErr), bundle.Close())
+	}
 
 	rules := rule.NewSichuan()
 	manager := table.NewManager(table.Deps{
-		LoadConfig:  settings.Load,
-		Rules:       rules,
-		BotDecider:  bot.NewEngine(rules, bot.DefaultConfig()),
-		BotAdvanced: true,
-		BotProfiles: bundle.Profiles,
-		LoadUsers:   bundle.Core.Users().MGetByIds,
-		CreateStint: bundle.Core.Txn().CreateStint,
-		SettleHand:  bundle.Core.Txn().SettleHand,
-		CloseStint:  bundle.Core.Txn().CloseStint,
-		CloseTable:  bundle.Core.Txn().CloseTable,
+		TableIdFloor: tableIdFloor,
+		LoadConfig:   settings.Load,
+		Rules:        rules,
+		BotDecider:   bot.NewEngine(rules, bot.DefaultConfig()),
+		BotAdvanced:  true,
+		BotProfiles:  bundle.Profiles,
+		LoadUsers:    bundle.Core.Users().MGetByIds,
+		CreateStint:  bundle.Core.Txn().CreateStint,
+		SettleHand:   bundle.Core.Txn().SettleHand,
+		CloseStint:   bundle.Core.Txn().CloseStint,
+		CloseTable:   bundle.Core.Txn().CloseTable,
 	}, m.options.MaxTables)
 
 	sessions := auth.NewStore(sessionTTL)

@@ -16,25 +16,31 @@ type TableView struct {
 	HostSeat       int
 	HostUserId     int64
 	MySeat         int
+	SpectatorSeat  *int
 	Seats          []SeatView
 	Hand           *HandView
 	PreHand        *PreHandView
+	TableClosing   bool
 	TableEnded     bool
 	Config         *entity.TableConfig
 	MyCoins        *int64
 	Events         []Event
+
+	AvatarGiftCooldownMS int64
 }
 
 // PreHandView 是发牌前的公开掷骰状态。
 type PreHandView struct {
-	HandId            string
-	Stage             constant.PreHandStage
-	DealerSeat        int
-	RollingSeat       int
-	Round             int
-	Deadline          int64
-	Rolls             []entity.DiceRoll
-	ExchangeDirection *constant.ExchangeDirection
+	HandId               string
+	Stage                constant.PreHandStage
+	DealerSeat           int
+	RollingSeat          int
+	Rolling              bool
+	AnimationRemainingMS int64
+	Round                int
+	Deadline             int64
+	Rolls                []entity.DiceRoll
+	ExchangeDirection    *constant.ExchangeDirection
 }
 
 // SeatView 是牌桌座位的公开信息。
@@ -105,7 +111,7 @@ type ScoreboardEntry struct {
 	Delta     int64
 }
 
-// HandView 是一手牌的视图；MyTiles 与 MyDrawnTile 只对本人填充。
+// HandView 是一手牌的视图；MyTiles 与 MyDrawnTile 对本人或当前观战视角填充。
 type HandView struct {
 	HandId              string
 	Phase               constant.HandPhase

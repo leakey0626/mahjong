@@ -6,12 +6,12 @@
 
 ## 架构
 
-- **Manager**（`src/service/table/manager.go`）：单进程内的多桌注册表，维护 `rooms`、一人一桌的 `userIndex` 预留、`max_tables` 上限、收桌后 60 秒墓碑；按 `table_id` 路由命令与视图。
+- **Manager**（`src/service/table/manager.go`）：单进程内的多桌注册表，维护 `rooms`、一人一桌的 `userIndex` 预留、`max_tables` 上限、收桌后 60 秒墓碑；按 `table_id` 路由命令与视图。数字桌号从 1 递增，同一数据库重启后从已用桌号继续。
 - **Actor**（`src/service/table/actor.go`）：每桌一个串行 goroutine，独占该桌运行时状态；命令、视图、内部定时事件都通过 channel 进入，无锁并发。
 - **事件总线与 Projector** 为每桌维护独立日志，序号单调递增，容量 4096。`TilesDealt`、`TileDrawn` 只发给事件发生时的持牌账号。
-- **命令幂等**：每个用户每桌独立命令序号。相同 seq 重放上次结果，更小的 seq 返回 `StaleSequence`；失败的命令同样消费 seq；离座后序号重置，重新入座从 1 开始。
+- **命令幂等**：每个用户每桌独立命令序号。重复发送同一命令和 seq 时重放结果。同一 seq 对应不同命令或序号落后时返回 `StaleSequence`，失败的命令同样消费 seq。离座后序号重置，重新入座从 1 开始。
 - **手牌流程**（`src/service/table/`、`src/service/hand/`）从四席准备开始，依次进入掷骰、发牌、换三张、定缺、摸打和结算。弃牌有可选鸣牌时先完成确认，再摸牌或荒庄。始终保持 `墙 + 手牌 + 副露 + 弃牌 + 胡牌张 == 108`。
-- **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；host 离开自动转移；最后一名真人离开自动收桌。
+- **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；房主离开时转移房主；最后一名真人离开自动收桌，进行中的手只结算已发生的得分。
 - **规则引擎**：`src/domain/rule` 的 `Sichuan` 无状态实现完整血战规则，生产由 `mod/server` 注入；`Stub` 保留作为测试默认。
 - **机器人**：`src/service/bot` 的 `Engine` 是无状态启发式决策引擎，Actor 通过 `Observe` 构造只含公开信息的 `Observation` 并异步调度；引擎失败/超时后走机械兜底（定缺选最少花色、出牌优先缺门/刚摸的牌，有胡先胡），不会卡住鸣牌窗口。详见下文「系统机器人」。
 
@@ -157,7 +157,7 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | 出牌 | 60 秒 | 代打 |
 | 碰、杠、胡确认 | 30 秒 | 过 |
 
-自己回合的自摸、暗杠或补杠选项也在 30 秒后关闭，出牌仍使用原来的 60 秒期限。出牌倒计时和鸣牌倒计时分别发给当前出牌人和拥有未提交选项的玩家。旧配置文件中的对局时长字段会被忽略。
+自己回合的自摸、暗杠或补杠选项也在 30 秒后关闭，出牌仍使用原来的 60 秒期限。出牌倒计时和鸣牌倒计时分别发给当前出牌人和拥有未提交选项的玩家。机器人操作延迟为 0.5 到 2 秒，掷骰结果保留 1.5 秒。旧配置文件中的对局时长字段会被忽略。
 
 ## HTTP 协议
 
@@ -177,7 +177,7 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | GET | `/tables` | 牌桌摘要列表 |
 | GET | `/system-bots` | 系统机器人档案列表 |
 | POST | `/commands` | 牌桌命令，见下 |
-| GET | `/view?tableId=&sinceSeq=&snapshot=` | 当前/指定牌桌视图与增量事件 |
+| GET | `/view?tableId=&sinceSeq=&snapshot=&spectatorSeat=` | 当前/指定牌桌视图与增量事件 |
 | GET | `/ledger` | 本人金币与 stint 记录 |
 | GET | `/settlements?limit=` | 本人最近结算历史（默认 20、上限 100） |
 
@@ -187,7 +187,7 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 
 定缺确认事件（kind=22）只对本人提供具体花色，定缺结束事件（kind=23）以 `suits` 按座位公布四家花色。发牌和摸牌事件只对本人可见，因此不同观察者收到的事件序号可能有空洞。事件枚举和载荷见 [HTTP 协议](docs/protocol.md)。
 
-操作选项只发给有权且尚未响应的玩家。进行中的牌局公开胡牌状态和胡牌张，胡牌者本人可见自己的番型和倍数，`scoreboard` 只汇总公开杠分。结算时亮出所有本手玩家的完整手牌和胡牌得分，点炮或抢杠胡的胡牌张附在 `revealed_tiles` 末尾。`settlement` 包含最终收支、番型、查叫和查花猪明细，`hand.players` 保留本手的原始玩家，即使有人在手后补位。`session_delta` 是本桌累计净分，`my_coins` 是本人已落库金币。
+操作选项只发给有权且尚未响应的玩家。明确请求指定牌桌的观战视角时，未入座的观察者可以读取该席位的手牌，但没有操作权限。进行中的牌局公开胡牌状态和胡牌张，胡牌者本人可见自己的番型和倍数，`scoreboard` 只汇总公开杠分。结算时亮出所有本手玩家的完整手牌和胡牌得分，点炮或抢杠胡的胡牌张附在 `revealed_tiles` 末尾。`settlement` 包含最终收支、番型、查叫和查花猪明细，`hand.players` 保留本手的原始玩家，即使有人在手后补位。`session_delta` 是本桌累计净分，`my_coins` 是本人已落库金币。
 
 ## 持久化
 

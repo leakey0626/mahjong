@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"mahjong/src/constant"
 	"mahjong/src/converter"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
@@ -50,15 +51,29 @@ func (h *Handler) View(w http.ResponseWriter, r *http.Request) {
 		}
 		snapshot = parsed
 	}
+	var spectatorSeat *int
+	if raw := query.Get("spectatorSeat"); raw != "" {
+		seat := -1
+		if raw != "auto" {
+			parsed, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || parsed < 0 || parsed >= constant.SeatCount {
+				h.writeBaseError(w, r, resp, status_code.ParamInvalid.ToError("invalid spectator seat"))
+				return
+			}
+			seat = parsed
+		}
+		spectatorSeat = &seat
+	}
 	if h.tables == nil {
 		h.writeBaseError(w, r, resp, status_code.InternalError.ToError("table service is not configured"))
 		return
 	}
 	view, viewErr := h.tables.View(r.Context(), value.ViewQueryParam{
-		UserId:   userId,
-		TableId:  tableId,
-		SinceSeq: sinceSeq,
-		Snapshot: snapshot,
+		UserId:        userId,
+		TableId:       tableId,
+		SinceSeq:      sinceSeq,
+		Snapshot:      snapshot,
+		SpectatorSeat: spectatorSeat,
 	})
 	if viewErr != nil {
 		h.writeBaseError(w, r, resp, viewErr)

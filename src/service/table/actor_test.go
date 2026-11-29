@@ -67,7 +67,9 @@ func TestActorBootstrapSequenceAndReplay(t *testing.T) {
 		t.Fatalf("bots must not create stints")
 	}
 
-	replayed, err := submitActor(t, actor, 100, 1, &value.EndTableCommand{})
+	_, err = submitActor(t, actor, 100, 1, &value.EndTableCommand{})
+	requireCode(t, err, status_code.StaleSequence)
+	replayed, err := submitActor(t, actor, 100, 1, &value.AddBotCommand{BotId: 3})
 	requireNoError(t, err)
 	if !replayed.Accepted {
 		t.Fatalf("expected replayed add bot result to be accepted")
@@ -85,7 +87,9 @@ func TestActorBootstrapSequenceAndReplay(t *testing.T) {
 	_, err = submitActor(t, actor, 100, 2, &value.AddBotCommand{BotId: 1})
 	requireCode(t, err, status_code.AlreadyExists)
 
-	replayedErr, err := submitActor(t, actor, 100, 2, &value.LeaveSeatCommand{})
+	_, err = submitActor(t, actor, 100, 2, &value.LeaveSeatCommand{})
+	requireCode(t, err, status_code.StaleSequence)
+	replayedErr, err := submitActor(t, actor, 100, 2, &value.AddBotCommand{BotId: 1})
 	requireCode(t, err, status_code.AlreadyExists)
 	if replayedErr.Seq != 2 || replayedErr.Accepted {
 		t.Fatalf("unexpected replayed failure result %+v", replayedErr)
@@ -102,7 +106,9 @@ func TestActorBootstrapSequenceAndReplay(t *testing.T) {
 	_, err = submitActor(t, actor, 100, 2, &value.LeaveSeatCommand{})
 	requireCode(t, err, status_code.StaleSequence)
 
-	replayedFailure, err := submitActor(t, actor, 100, 3, &value.AddBotCommand{BotId: 1})
+	_, err = submitActor(t, actor, 100, 3, &value.AddBotCommand{BotId: 1})
+	requireCode(t, err, status_code.StaleSequence)
+	replayedFailure, err := submitActor(t, actor, 100, 3, &value.AddBotCommand{BotId: 99})
 	requireCode(t, err, status_code.ParamInvalid)
 	if replayedFailure.Seq != 3 || replayedFailure.Accepted {
 		t.Fatalf("unexpected replayed failure %+v", replayedFailure)
@@ -141,7 +147,9 @@ func TestActorSeatReleaseResetsSequence(t *testing.T) {
 		t.Fatalf("expected next seq 2 after rejoin, got %d", rejoinResult.View.NextCommandSeq)
 	}
 
-	replayed, err := submitActor(t, actor, 100, 1, &value.EndTableCommand{})
+	_, err = submitActor(t, actor, 100, 1, &value.EndTableCommand{})
+	requireCode(t, err, status_code.StaleSequence)
+	replayed, err := submitActor(t, actor, 100, 1, &value.JoinSeatCommand{})
 	requireNoError(t, err)
 	if !replayed.Accepted || replayed.View.TableEnded {
 		t.Fatalf("replayed join must not end table: %+v", replayed.View)

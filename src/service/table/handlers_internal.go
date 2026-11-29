@@ -21,6 +21,8 @@ func (a *Actor) handleInternal(ctx context.Context, event internalEvent) {
 	switch event.kind {
 	case internalKindBotDecision:
 		a.handleBotResult(ctx, event)
+	case internalKindPreparation:
+		a.afterMutation(ctx, a.deps.Now())
 	}
 }
 
@@ -29,6 +31,14 @@ func (a *Actor) handleTick(ctx context.Context) {
 		return
 	}
 	now := a.deps.Now()
+	if a.table.Closing {
+		if now >= a.closeRetryAt {
+			if err := a.closeTable(ctx, now); err != nil {
+				log.CtxErrorFmt(ctx, "retry closing table %s: %v", a.table.Id, err)
+			}
+		}
+		return
+	}
 	a.retryPendingSettlements(ctx, now, false)
 	a.applyTimeouts(ctx, now)
 	a.scanDisconnect(ctx, now)
@@ -153,7 +163,7 @@ func (a *Actor) markPendingLeave(ctx context.Context, seatIndex int, now int64) 
 }
 
 func (a *Actor) afterMutation(ctx context.Context, now int64) {
-	if a.closed {
+	if a.closed || a.table.Closing {
 		return
 	}
 	a.captureSettlement(ctx, now)
@@ -161,16 +171,17 @@ func (a *Actor) afterMutation(ctx context.Context, now int64) {
 		a.botPending = make(map[string]struct{})
 		a.releasePendingLeaves(ctx, now)
 	}
-	if a.closed {
+	if a.closed || a.table.Closing {
+		return
+	}
+	if a.table.HumanCount() == 0 {
+		if err := a.closeTable(ctx, now); err != nil {
+			log.CtxErrorFmt(ctx, "close empty table %s: %v", a.table.Id, err)
+		}
 		return
 	}
 	if current := a.table.Hand; current != nil && current.Phase == constant.HandPhaseClaiming {
-		var err error
-		if a.deps.BotAdvanced {
-			err = a.actions.AutoPassInactiveSeats(a.table, now, a, false)
-		} else {
-			err = a.actions.AutoPassInactive(a.table, now, a)
-		}
+		err := a.actions.AutoPassInactiveSeats(a.table, now, a, false)
 		if err != nil {
 			log.CtxErrorFmt(ctx, "auto pass inactive table %s: %v", a.table.Id, err)
 		}
@@ -252,9 +263,6 @@ func (a *Actor) maybeScheduleBots(ctx context.Context) {
 		}
 		a.launchBot(ctx, key, seat, current, bot.TaskKindTurn, "", current.Deadline)
 	case constant.HandPhaseClaiming:
-		if !a.deps.BotAdvanced {
-			return
-		}
 		window := current.ClaimWindow
 		if window == nil {
 			return
@@ -290,6 +298,8 @@ func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *en
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
+	delay := a.deps.BotDelay()
+	advanced := a.deps.BotAdvanced
 	go func() {
 		event := internalEvent{
 			kind:     internalKindBotDecision,
@@ -302,16 +312,35 @@ func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *en
 			windowId: windowId,
 			deadline: deadline,
 		}
-		func() {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					event.err = fmt.Errorf("bot decision panic: %v", recovered)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			decisionCtx, cancel := context.WithTimeout(runCtx, delay)
+			defer cancel()
+			decided := make(chan internalEvent, 1)
+			go func(decision internalEvent) {
+				if task != bot.TaskKindClaim || advanced {
+					decision.decision, decision.err = decideBot(decisionCtx, decider, observation)
 				}
-			}()
+				decided <- decision
+			}(event)
+			select {
+			case <-timer.C:
+			case <-runCtx.Done():
+				return
+			case <-a.done:
+				return
+			}
+			select {
+			case event = <-decided:
+			default:
+				event.err = context.DeadlineExceeded
+			}
+		} else if task != bot.TaskKindClaim || advanced {
 			decisionCtx, cancel := context.WithTimeout(runCtx, botDecisionTimeout)
 			defer cancel()
-			event.decision, event.err = decider.Decide(decisionCtx, observation)
-		}()
+			event.decision, event.err = decideBot(decisionCtx, decider, observation)
+		}
 		select {
 		case a.internals <- event:
 		case <-runCtx.Done():
@@ -320,13 +349,22 @@ func (a *Actor) launchBot(ctx context.Context, key string, seat int, current *en
 	}()
 }
 
+func decideBot(ctx context.Context, decider bot.Decider, observation bot.Observation) (decision bot.Decision, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("bot decision panic: %v", recovered)
+		}
+	}()
+	return decider.Decide(ctx, observation)
+}
+
 func (a *Actor) botObservation(current *entity.Hand, seat int) bot.Observation {
 	return bot.Observe(a.table, current, seat)
 }
 
 func (a *Actor) handleBotResult(ctx context.Context, event internalEvent) {
 	delete(a.botPending, event.key)
-	if a.closed {
+	if a.closed || a.table.Closing {
 		return
 	}
 	now := a.deps.Now()
@@ -445,6 +483,12 @@ func (a *Actor) handleClaimResult(ctx context.Context, current *entity.Hand, eve
 		return
 	}
 	if _, responded := window.Responses[event.seat]; responded {
+		return
+	}
+	if !a.deps.BotAdvanced {
+		if err := a.actions.Pass(a.table, event.seat, window.Id, now, a); err != nil {
+			log.CtxErrorFmt(ctx, "bot pass table %s seat %d: %v", a.table.Id, event.seat, err)
+		}
 		return
 	}
 	if event.err == nil && a.applyClaimDecision(current, event.decision, event.seat, now) {

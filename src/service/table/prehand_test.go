@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
@@ -17,6 +18,54 @@ func submitPreparation(t *testing.T, actor *Actor, seat int, payload value.Comma
 	return actor.handleCommand(context.Background(), value.Command{
 		UserId: userId, TableId: actor.table.Id, Seq: actor.sequences[userId] + 1, Payload: payload,
 	})
+}
+
+func TestPreparationShowsDiceRollAndHoldsEachResult(t *testing.T) {
+	env := newTestEnv(t)
+	animationNow := time.Unix(env.clock.Load(), 0)
+	env.deps.NowTime = func() time.Time { return animationNow }
+	env.deps.BotDelay = func() time.Duration { return 1200 * time.Millisecond }
+	env.deps.DiceHold = nil
+	env.deps.RollDice = func() ([2]int, value.Error) { return [2]int{3, 4}, nil }
+	actor, _ := env.newActor(100, 3)
+
+	ready, err := submitPreparation(t, actor, 0, &value.StartHandCommand{})
+	requireNoError(t, err)
+	rolled, err := submitPreparation(t, actor, 0, &value.RollDiceCommand{
+		HandId: ready.HandId, ViewSeq: ready.View.Seq,
+	})
+	requireNoError(t, err)
+	human := rolled.View.PreHand
+	if human.Rolling || human.RollingSeat != 0 || len(human.Rolls) != 1 || human.AnimationRemainingMS != 1500 {
+		t.Fatalf("human outcome was not held: %+v", human)
+	}
+
+	ctx := context.Background()
+	animationNow = animationNow.Add(1499 * time.Millisecond)
+	actor.handleTick(ctx)
+	if actor.table.PreHand.RollingSeat != 0 {
+		t.Fatal("human outcome advanced before its display time elapsed")
+	}
+
+	animationNow = animationNow.Add(time.Millisecond)
+	actor.handleTick(ctx)
+	rolling := actor.project(ctx, 100, 0, env.clock.Load()).PreHand
+	if !rolling.Rolling || rolling.RollingSeat != 1 || len(rolling.Rolls) != 1 || rolling.AnimationRemainingMS != 1200 {
+		t.Fatalf("bot roll animation did not start: %+v", rolling)
+	}
+
+	animationNow = animationNow.Add(1199 * time.Millisecond)
+	actor.handleTick(ctx)
+	if len(actor.table.PreHand.Rolls) != 1 {
+		t.Fatal("bot outcome appeared before its rolling animation elapsed")
+	}
+
+	animationNow = animationNow.Add(time.Millisecond)
+	actor.handleTick(ctx)
+	bot := actor.project(ctx, 100, 0, env.clock.Load()).PreHand
+	if bot.Rolling || bot.RollingSeat != 1 || len(bot.Rolls) != 2 || bot.AnimationRemainingMS != 1500 {
+		t.Fatalf("bot outcome was not held: %+v", bot)
+	}
 }
 
 func TestPreparationElectsDealerFromTiedSeatsThenExchangesSimultaneously(t *testing.T) {

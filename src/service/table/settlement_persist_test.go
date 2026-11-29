@@ -5,10 +5,61 @@ import (
 	"testing"
 
 	"mahjong/src/constant"
+	"mahjong/src/domain/rule"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
 	"mahjong/src/manager/dal/botprofile"
 )
+
+func TestActorRetriesAcceptedCloseUntilCompleted(t *testing.T) {
+	env := newTestEnv(t)
+	env.deps.Rules = rule.NewSichuan()
+	actor, _ := env.newActor(100, 3)
+	startLegacyActorHand(t, actor)
+	ctx := context.Background()
+	env.persist.failNextSettles(2)
+
+	closing, err := actor.handleCommand(ctx, value.Command{Seq: 1, UserId: 100, Payload: &value.EndTableCommand{}})
+	requireNoError(t, err)
+	if !closing.Accepted || !closing.View.TableClosing || closing.View.TableEnded || closing.View.Hand.Phase != constant.HandPhaseEnded {
+		t.Fatalf("expected an accepted close awaiting persistence: %+v", closing)
+	}
+	_, err = actor.handleCommand(ctx, value.Command{Seq: 2, UserId: 100, Payload: &value.StartHandCommand{}})
+	requireCode(t, err, status_code.ActionNotAllowed)
+
+	env.clock.Add(releaseRetryDelaySeconds)
+	actor.handleTick(ctx)
+	if actor.closed || !actor.table.Closing {
+		t.Fatal("table stopped closing after its first retry failed")
+	}
+	env.clock.Add(releaseRetryDelaySeconds)
+	actor.handleTick(ctx)
+	if !actor.closed || actor.table.Closing {
+		t.Fatal("table stayed open after settlement recovered")
+	}
+	if len(env.persist.settledParams()) != 1 || len(env.persist.endedParams()) != 1 {
+		t.Fatalf("expected one persisted settlement and close")
+	}
+}
+
+func TestActorClosesPlayingHandWhenLastHumanLeaves(t *testing.T) {
+	env := newTestEnv(t)
+	env.deps.Rules = rule.NewSichuan()
+	actor, _ := env.newActor(100, 3)
+	startLegacyActorHand(t, actor)
+	ctx := context.Background()
+	now := env.clock.Add(constant.DingqueTimeoutSeconds)
+	requireNoError(t, actor.actions.DingqueTimeout(actor.table, now, actor))
+
+	result, err := actor.handleCommand(ctx, value.Command{Seq: 1, UserId: 100, Payload: &value.LeaveSeatCommand{}})
+	requireNoError(t, err)
+	if !result.View.TableEnded || result.View.Hand.Settlement == nil || result.View.Hand.Settlement.Reason != constant.HandEndReasonTableClosed {
+		t.Fatalf("last human's departure did not close and settle this hand: %+v", result.View)
+	}
+	if len(env.persist.settledParams()) != 1 || len(env.persist.endedParams()) != 1 {
+		t.Fatalf("expected one persisted settlement and table close")
+	}
+}
 
 func humanBotSettlement(handId string, hostUserId int64) *value.Settlement {
 	return &value.Settlement{
@@ -115,7 +166,7 @@ func TestActorCloseTableFailsClosedOnPendingSettlement(t *testing.T) {
 	env := newTestEnv(t)
 	actor, _ := env.newActor(100, 1)
 	now := env.clock.Load()
-	env.persist.failNextSettles(2)
+	env.persist.failNextSettles(1)
 
 	settlement := humanBotSettlement("hand-settle-close", 100)
 	actor.Emit(constant.EventKindHandEnded, &value.HandEndedEvent{

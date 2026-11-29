@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"math/big"
+	randv2 "math/rand/v2"
 	"time"
 
 	"mahjong/src/domain/entity"
@@ -19,11 +20,15 @@ import (
 // Deps 是牌桌服务的外部依赖，生产实现由启动模块注入。
 type Deps struct {
 	Now          func() int64
+	BotDelay     func() time.Duration
+	DiceHold     func() time.Duration
+	NowTime      func() time.Time
 	TickInterval time.Duration
 	LoadConfig   func() (*entity.TableConfig, error)
 	NewWall      func() (*entity.Wall, value.Error)
 	RollDice     func() ([2]int, value.Error)
 	NewTableId   func() string
+	TableIdFloor uint64
 	NewHandId    func() string
 	NewStintId   func() string
 
@@ -40,14 +45,22 @@ type Deps struct {
 }
 
 func (d Deps) withDefaults() Deps {
+	if d.NowTime == nil {
+		d.NowTime = time.Now
+	}
 	if d.Now == nil {
-		d.Now = func() int64 { return time.Now().Unix() }
+		d.Now = func() int64 { return d.NowTime().Unix() }
 	}
 	if d.TickInterval <= 0 {
 		d.TickInterval = 250 * time.Millisecond
 	}
-	if d.NewTableId == nil {
-		d.NewTableId = func() string { return newId("table", d.Now()) }
+	if d.BotDelay == nil {
+		d.BotDelay = func() time.Duration {
+			return 500*time.Millisecond + time.Duration(randv2.IntN(1501))*time.Millisecond
+		}
+	}
+	if d.DiceHold == nil {
+		d.DiceHold = func() time.Duration { return 1500 * time.Millisecond }
 	}
 	if d.NewHandId == nil {
 		d.NewHandId = func() string { return newId("hand", d.Now()) }
