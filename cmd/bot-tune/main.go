@@ -38,6 +38,7 @@ type report struct {
 	Opening              string        `json:"opening"`
 	ReplaceSeats         []int         `json:"replace_seats,omitempty"`
 	Deterministic        bool          `json:"deterministic"`
+	SessionHands         int           `json:"session_hands,omitempty"`
 	Bootstrap            string        `json:"bootstrap"`
 	Selection            string        `json:"selection"`
 	MinEffect            float64       `json:"min_effect"`
@@ -69,14 +70,15 @@ func main() {
 	testSeeds := flag.Int("test-seeds", 400, "held-out test seed count for validate")
 	iterations := flag.Int("iterations", 60, "random search iterations")
 	configPath := flag.String("config", "", "candidate config JSON overlay")
-	configBase := flag.String("config-base", "", "candidate base config: production|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|default|<path>")
+	configBase := flag.String("config-base", "", "candidate base config: production|balanced_v9|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|human_like|default|<path>")
 	out := flag.String("out", "bot-tune-report.json", "report output path")
-	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|balanced_v2|aggressive|defensive|high_fan|configured:<path>")
+	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v9|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|balanced_v2|human_like|aggressive|defensive|high_fan|configured:<path>; h2h defaults to production vs production")
 	opponentName := flag.String("opponent", "", "legacy alias for -opponents")
 	poolConfigPath := flag.String("pool-config", "", "legacy opponent config for -opponent configured")
 	seeds := flag.Int("seeds", 2000, "h2h/eval seed count")
 	seedOffset := flag.Int64("seed-offset", h2hOffset, "h2h/eval seed offset")
 	replaceSeats := flag.String("replace-seats", "", "one grouped candidate lineup on these zero-based seats, e.g. 0,1,2")
+	sessionHands := flag.Int("session-hands", 0, "hands per session for eval/h2h (0=per-hand games); requires -replace-seats")
 	opening := flag.String("opening", string(arena.OpeningPhysical), "opening phases: physical|legacy")
 	deterministic := flag.Bool("deterministic", false, "deterministic decision budget (default true unless set)")
 	bootstrapMode := flag.String("bootstrap", "seed", "bootstrap method: seed|iid")
@@ -138,6 +140,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("replace seats: %v", err)
 	}
+	if *sessionHands < 0 {
+		log.Fatalf("session hands must be non-negative")
+	}
+	if *sessionHands > 0 {
+		if *mode != "eval" && *mode != "h2h" {
+			log.Fatalf("-session-hands requires -mode eval or h2h")
+		}
+		if len(replacements) == 0 {
+			log.Fatalf("-session-hands requires -replace-seats")
+		}
+	}
 
 	base, err := resolveCandidateBase(*mode, *configBase, *configPath)
 	if err != nil {
@@ -163,6 +176,7 @@ func main() {
 	runner := newRunner(rules, *workers)
 	runner.opening = openingMode
 	runner.replaceSeats = replacements
+	runner.handsPerSeed = *sessionHands
 	runner.bootstrapIterations = *bootstrapIters
 	runner.bootstrapMethod = *bootstrapMode
 	runner.minEffect = *minEffect
@@ -186,6 +200,7 @@ func main() {
 		Opening:              string(openingMode),
 		ReplaceSeats:         replacements,
 		Deterministic:        deterministicBenchmark,
+		SessionHands:         *sessionHands,
 		Bootstrap:            *bootstrapMode,
 		Selection:            *selection,
 		MinEffect:            *minEffect,
@@ -266,7 +281,7 @@ func main() {
 		}
 	case "h2h":
 		heldOut := makeSeeds(*seeds, *seedOffset)
-		primary, evalErr := runner.evaluate("h2h/candidate", base, heldOut, pool)
+		primary, evalErr := runner.runEvaluation("h2h/candidate", base, heldOut, pool)
 		if evalErr != nil {
 			log.Fatalf("h2h candidate: %v", evalErr)
 		}
@@ -280,7 +295,7 @@ func main() {
 			log.Printf("seed diffs written to %s", *dumpSeedDiffs)
 		}
 		reference := prepareBenchmarkConfig(bot.DefaultConfig(), deterministicBenchmark)
-		defaultEval, evalErr := runner.evaluate("h2h/default-reference", reference, heldOut, pool)
+		defaultEval, evalErr := runner.runEvaluation("h2h/default-reference", reference, heldOut, pool)
 		if evalErr != nil {
 			log.Fatalf("h2h default reference: %v", evalErr)
 		}
@@ -296,7 +311,7 @@ func main() {
 			}
 			for _, robustPool := range robustnessPools {
 				robustPool.deterministic = deterministicBenchmark
-				evaluation, robustErr := runner.evaluate("h2h/robustness-"+robustPool.name, base, heldOut, robustPool)
+				evaluation, robustErr := runner.runEvaluation("h2h/robustness-"+robustPool.name, base, heldOut, robustPool)
 				if robustErr != nil {
 					log.Fatalf("h2h robustness %s: %v", robustPool.name, robustErr)
 				}
@@ -318,7 +333,7 @@ func main() {
 			configs = append(configs, config)
 		}
 		for index, candidate := range candidateOverlays {
-			evaluation, evalErr := runner.evaluate("eval/"+candidate.name, configs[index], evalSeeds, pool)
+			evaluation, evalErr := runner.runEvaluation("eval/"+candidate.name, configs[index], evalSeeds, pool)
 			if evalErr != nil {
 				log.Fatalf("eval: %v", evalErr)
 			}
@@ -391,6 +406,10 @@ func resolveCandidateBase(mode, baseName, overlayPath string) (bot.Config, error
 	switch baseName {
 	case "production":
 		base = arena.FrozenProductionConfig()
+	case "balanced_v9", "balanced-v9", "v9":
+		base = arena.FrozenBalancedV9Config()
+	case "human_like", "human-like":
+		base = arena.FrozenHumanLikeConfig()
 	case "balanced_v8", "balanced-v8", "v8":
 		base = arena.FrozenBalancedV8Config()
 	case "balanced_v7", "balanced-v7", "v7":
@@ -466,6 +485,10 @@ func resolveSeatSpec(part, legacyConfigPath string) (seatSpec, error) {
 		return engineSpec("efficiency", arena.FrozenEfficiencyConfig()), nil
 	case part == "production":
 		return engineSpec("production", arena.FrozenProductionConfig()), nil
+	case part == "balanced_v9", part == "balanced-v9", part == "v9":
+		return engineSpec("balanced_v9", arena.FrozenBalancedV9Config()), nil
+	case part == "human_like", part == "human-like":
+		return engineSpec("human_like", arena.FrozenHumanLikeConfig()), nil
 	case part == "balanced_v8", part == "balanced-v8", part == "v8":
 		return engineSpec("balanced_v8", arena.FrozenBalancedV8Config()), nil
 	case part == "balanced_v7", part == "balanced-v7", part == "v7":
@@ -560,6 +583,10 @@ func loadFullConfig(path string) (bot.Config, error) {
 	}
 	// Older reports omit false feature flags, so use the defaults of their version.
 	switch header.Version {
+	case "balanced-v9":
+		base = arena.FrozenBalancedV9Config()
+	case "human-like":
+		base = arena.FrozenHumanLikeConfig()
 	case "balanced-v8":
 		base = arena.FrozenBalancedV8Config()
 	case "balanced-v7":
@@ -590,10 +617,7 @@ func loadConfigInto(path string, base bot.Config) (bot.Config, error) {
 }
 
 func decodeConfig(data []byte, base bot.Config) (bot.Config, error) {
-	if base.WinPolicy != nil {
-		policy := *base.WinPolicy
-		base.WinPolicy = &policy
-	}
+	base = base.Clone()
 	if err := json.Unmarshal(data, &base); err != nil {
 		return base, err
 	}

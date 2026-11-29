@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"hash/fnv"
+	"math"
 	"math/rand"
 
 	"mahjong/src/constant"
@@ -276,8 +277,12 @@ func (s *safetySampler) danger(tile entity.Tile) float64 {
 }
 
 func (s *safetySampler) dangerAfterKong(tile entity.Tile, afterKong bool) float64 {
-	if dangerModel(s.config) == "exact" && s.rules != nil {
-		return s.exactDanger(tile, afterKong)
+	if s.rules != nil {
+		threshold := s.config.Danger.ExactWallThreshold
+		if dangerModel(s.config) == "exact" ||
+			(threshold > 0 && s.observation.WallRemaining <= threshold) {
+			return s.exactDanger(tile, afterKong)
+		}
 	}
 	return s.maxDanger(tile)
 }
@@ -288,18 +293,22 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 	}
 	s.ensureHoldings()
 	kind := kindIndex(tile)
+	payoutScale := s.config.Danger.PayoutScale
 	var (
-		bestWinRate float64
-		bestThreat  float64
-		bestSeat    = -1
-		pongRisk    float64
-		kongRisk    float64
+		bestWinRate      float64
+		bestThreat       float64
+		bestSeat         = -1
+		bestPayoutFactor = 1.0
+		bestScore        = -1.0
+		pongRisk         float64
+		kongRisk         float64
 	)
 	for _, seat := range s.active {
 		if s.observation.SeatHasDingque[seat] && s.observation.SeatDingqueSuit[seat] == tile.Suit {
 			continue
 		}
 		wins := 0
+		var multiplierSum int64
 		holdsPair := 0
 		holdsTriplet := 0
 		meldCount := len(s.observation.Melds[seat])
@@ -311,6 +320,9 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 				hand.counts[kind]++
 				if canWinCounts(&hand.counts, winningSize, meldCount) {
 					wins++
+					if payoutScale > 0 {
+						multiplierSum += s.sampleMultiplier(seat, sample, tile)
+					}
 				}
 				hand.counts[kind]--
 			}
@@ -322,7 +334,22 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 			}
 		}
 		total := float64(len(s.sets))
-		if rate := float64(wins) / total; rate > bestWinRate {
+		rate := float64(wins) / total
+		if payoutScale > 0 {
+			factor := 1.0
+			if wins > 0 {
+				if mean := float64(multiplierSum) / float64(wins); mean > 1 {
+					factor = 1 + payoutScale*math.Log2(mean)
+				}
+			}
+			if score := rate * s.threat[seat] * factor; score > bestScore {
+				bestScore = score
+				bestWinRate = rate
+				bestThreat = s.threat[seat]
+				bestSeat = seat
+				bestPayoutFactor = factor
+			}
+		} else if rate > bestWinRate {
 			bestWinRate = rate
 			bestThreat = s.threat[seat]
 			bestSeat = seat
@@ -335,6 +362,9 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 		}
 	}
 	value := bestWinRate * bestThreat * s.config.ThreatMultiplier
+	if payoutScale > 0 {
+		value *= bestPayoutFactor
+	}
 	if dangerSampling(s.config) != "informed" || s.observation.WallRemaining > 0 {
 		value += pongRisk*s.config.Danger.PongRiskWeight + kongRisk*s.config.Danger.KongRiskWeight
 	}
@@ -354,6 +384,13 @@ func (s *safetySampler) maxDanger(tile entity.Tile) float64 {
 		}
 	}
 	return s.applyReadMultipliers(value, bestSeat, tile)
+}
+
+func (s *safetySampler) sampleMultiplier(seat, sample int, tile entity.Tile) int64 {
+	hand := make([]entity.Tile, 0, len(s.sets[sample][seat])+1)
+	hand = append(hand, s.sets[sample][seat]...)
+	hand = append(hand, tile)
+	return ruleFanMultiplier(heuristicFan(hand, s.observation.Melds[seat]))
 }
 
 func (s *safetySampler) ensureHoldings() {

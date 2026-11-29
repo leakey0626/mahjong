@@ -147,8 +147,8 @@ func (st *pimcState) runEndgameAction(action Decision) (float64, bool) {
 	seat := st.ourSeat
 	if action.Kind == TaskKindClaim {
 		window := observation.CurrentClaimWindow
-		claim := st.resolveDiscard(window.FromSeat, window.Tile, window.AfterKong, action.ClaimKind)
-		return st.runEndgameFrom(window.FromSeat, claim), true
+		claim := st.resolveDiscard(window.FromSeat, window.Tile, window.AfterKong, action.ClaimKind, -1)
+		return st.runEndgameFrom(window.FromSeat, claim)
 	}
 
 	switch action.ClaimKind {
@@ -157,15 +157,15 @@ func (st *pimcState) runEndgameAction(action Decision) (float64, bool) {
 		if !ok {
 			return 0, false
 		}
-		return st.runEndgameFrom(seat, claim), true
+		return st.runEndgameFrom(seat, claim)
 	default:
 		hand, ok := removeOneTile(st.hands[seat], action.Tile)
 		if !ok {
 			return 0, false
 		}
 		st.hands[seat] = hand
-		claim := st.resolveDiscard(seat, action.Tile, observation.OwnAfterKong, 0)
-		return st.runEndgameFrom(seat, claim), true
+		claim := st.resolveDiscard(seat, action.Tile, observation.OwnAfterKong, 0, -1)
+		return st.runEndgameFrom(seat, claim)
 	}
 }
 
@@ -228,7 +228,7 @@ func (st *pimcState) declareKong(seat int, kind constant.ClaimKind, tile entity.
 				continue
 			}
 			st.hands[seat] = hand
-			if st.resolveWinClaims(seat, tile, false, true) {
+			if st.resolveWinClaims(seat, tile, false, true, -1) {
 				return nil, true
 			}
 			st.melds[seat][index].Kind = constant.MeldKindKongAdded

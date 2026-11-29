@@ -33,8 +33,10 @@ type Summary struct {
 	DecisionPanics int `json:"decision_panics"`
 	HighFanWins    int `json:"high_fan_wins"`
 
-	WinFanHistogram map[int64]int `json:"win_fan_histogram"`
-	HuChoices       HuChoices     `json:"hu_choices"`
+	WinFanHistogram map[int64]int    `json:"win_fan_histogram"`
+	FanSources      map[string]int   `json:"fan_sources,omitempty"`
+	FanSourceFan    map[string]int64 `json:"fan_source_fan,omitempty"`
+	HuChoices       HuChoices        `json:"hu_choices"`
 
 	ScoreTotal        int64 `json:"score_total"`
 	KongScoreTotal    int64 `json:"kong_score_total"`
@@ -159,6 +161,18 @@ func (s *Summary) addSeat(seat *SeatResult) {
 	s.HighFanDealInLoss += seat.HighFanDealInLoss
 	s.RobbedKongLoss += seat.RobbedKongLoss
 	s.HighFanLoss += seat.HighFanLoss
+	if len(seat.FanSources) > 0 {
+		if s.FanSources == nil {
+			s.FanSources = make(map[string]int)
+			s.FanSourceFan = make(map[string]int64)
+		}
+		for name, count := range seat.FanSources {
+			s.FanSources[name] += count
+		}
+		for name, fan := range seat.FanSourceFan {
+			s.FanSourceFan[name] += fan
+		}
+	}
 	s.HuChoices.SelfDraw.add(seat.HuChoices.SelfDraw)
 	s.HuChoices.Discard.add(seat.HuChoices.Discard)
 	s.HuChoices.RobKong.add(seat.HuChoices.RobKong)

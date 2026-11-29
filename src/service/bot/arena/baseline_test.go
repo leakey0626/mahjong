@@ -1,6 +1,8 @@
 package arena
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -8,7 +10,9 @@ import (
 )
 
 const (
-	goldenProductionFingerprint = goldenBalancedV8Fingerprint
+	goldenProductionFingerprint = goldenBalancedV9Fingerprint
+	goldenBalancedV9Fingerprint = "11fe9f7b695c01f02c75e4d8f91947f9ab4c92df021bd10be9309c496d0988fb"
+	goldenHumanLikeFingerprint  = "bcf49efe9566ad984b567a1c9d739f7865f3525519b876d21a738dc227014958"
 	goldenBalancedV8Fingerprint = "fa86540a66fa82311af17ab60a6bf96262f4b03f9f46da33c2648b4a2649bd48"
 	goldenBalancedV7Fingerprint = "29b2bd7361cb7bd6f183e501e3baf6e267da977198f82473f195fda4c9a3109f"
 	goldenBalancedV6Fingerprint = "9f0ed35cc872636c81d42f246ad07b08268eec144783f7f422e05999fe89b1bb"
@@ -21,6 +25,8 @@ const (
 
 func TestFrozenConfigFingerprints(t *testing.T) {
 	production := FrozenProductionConfig()
+	balancedV9 := FrozenBalancedV9Config()
+	humanLike := FrozenHumanLikeConfig()
 	balancedV8 := FrozenBalancedV8Config()
 	balancedV7 := FrozenBalancedV7Config()
 	balancedV6 := FrozenBalancedV6Config()
@@ -31,6 +37,12 @@ func TestFrozenConfigFingerprints(t *testing.T) {
 	efficiency := FrozenEfficiencyConfig()
 	if got := production.Fingerprint(); got != goldenProductionFingerprint {
 		t.Fatalf("production fingerprint = %s, want %s", got, goldenProductionFingerprint)
+	}
+	if got := balancedV9.Fingerprint(); got != goldenBalancedV9Fingerprint {
+		t.Fatalf("balanced-v9 fingerprint = %s, want %s", got, goldenBalancedV9Fingerprint)
+	}
+	if got := humanLike.Fingerprint(); got != goldenHumanLikeFingerprint {
+		t.Fatalf("human-like fingerprint = %s, want %s", got, goldenHumanLikeFingerprint)
 	}
 	if got := balancedV8.Fingerprint(); got != goldenBalancedV8Fingerprint {
 		t.Fatalf("balanced-v8 fingerprint = %s, want %s", got, goldenBalancedV8Fingerprint)
@@ -116,6 +128,20 @@ func TestFrozenProductionMatchesDefault(t *testing.T) {
 	production := FrozenProductionConfig()
 	if got, want := production.Fingerprint(), bot.DefaultConfig().Fingerprint(); got != want {
 		t.Fatalf("frozen production drifts from DefaultConfig: %s vs %s", got, want)
+	}
+}
+
+func TestFrozenBalancedV9MatchesDefaultJSON(t *testing.T) {
+	frozen, err := json.Marshal(FrozenBalancedV9Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := json.Marshal(bot.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(frozen, defaults) {
+		t.Fatalf("frozen balanced-v9 drifts from DefaultConfig:\n%s\n%s", frozen, defaults)
 	}
 }
 

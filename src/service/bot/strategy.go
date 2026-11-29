@@ -496,6 +496,14 @@ func (s *decisionSession) discardCandidates(observation Observation, tiles []ent
 	return unique
 }
 
+func endgameRiskAdjusted(option discardOption, dangerWeight float64) float64 {
+	multiplier := option.multiplier
+	if multiplier < 1 {
+		multiplier = 1
+	}
+	return float64(multiplier) - dangerWeight*option.danger
+}
+
 func (s *decisionSession) pickDiscard(options []discardOption) discardOption {
 	if len(options) == 0 {
 		return discardOption{}
@@ -518,17 +526,33 @@ func (s *decisionSession) pickDiscard(options []discardOption) discardOption {
 		}
 		if len(ting) > 0 {
 			best := ting[0]
+			dangerWeight := s.engine.config.Endgame.DangerWeight
+			if dangerWeight <= 0 {
+				for _, option := range ting[1:] {
+					switch {
+					case option.fan != best.fan:
+						if option.fan > best.fan {
+							best = option
+						}
+					case option.danger != best.danger:
+						if option.danger < best.danger {
+							best = option
+						}
+					case option.offense > best.offense:
+						best = option
+					}
+				}
+				return best
+			}
+			bestValue := endgameRiskAdjusted(best, dangerWeight)
 			for _, option := range ting[1:] {
+				value := endgameRiskAdjusted(option, dangerWeight)
 				switch {
-				case option.fan != best.fan:
-					if option.fan > best.fan {
-						best = option
-					}
-				case option.danger != best.danger:
-					if option.danger < best.danger {
-						best = option
-					}
-				case option.offense > best.offense:
+				case value > bestValue+1e-9:
+					bestValue = value
+					best = option
+				case value > bestValue-1e-9 && (option.danger < best.danger ||
+					(option.danger == best.danger && option.offense > best.offense)):
 					best = option
 				}
 			}

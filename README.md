@@ -51,15 +51,16 @@
 - `Observation` 包含自己的手牌和换出牌，以及公开的弃牌历史、副露、定缺、手牌数和账本。机器人据此从不可见牌池采样。
 - 换三张和定缺沿用异步调度和超时兜底。`enable_smart_exchange` 枚举合法的同花色三张组合，按采样换回后的牌形和清缺成本打分。`enable_shape_dingque` 在庄家和闲家的手牌上比较向听、有效进张和清缺成本。
 - 出牌结合向听、有效进张、番值和点炮危险。`enable_correct_seven_pairs` 让龙七对的一根在向听中计为两对。`enable_pattern_targets` 根据牌面剩余张数和摸牌机会评估清一色、碰碰胡、七对等路线。`enable_live_wait_value` 分别估计活张胡牌及查大叫的价值。
-- `danger.sampling=informed` 根据对手已经清缺的证据、自己换出的牌和各席手牌数采样，包含已胡座位扣住的暗手牌。`danger.model=exact` 按所有可能胡牌的对手分别计入实际赔额。
-- 鸣牌和自摸默认先判断胡牌。配置 `win_policy` 后，小额胡牌有足够的活张升级机会时，机器人会用同规则续行模拟比较继续打的净分与立即胡的收益。自摸以当下未胡的付款人数估值，牌墙偏短或抢杠时直接胡。
-- 尾盘 rollout 用 `rule.Settle` 结算查大叫和查花猪。`endgame.action_ev` 可以在同批采样牌局上比较出牌、过牌、碰、直杠、暗杠和补杠，计入一炮多响、抢杠和杠后番。决策失败时 Actor 优先执行合法胡牌，其余动作使用机械兜底。
+- `danger.sampling=informed` 根据对手已经清缺的证据、自己换出的牌和各席手牌数采样，包含已胡座位扣住的暗手牌。`danger.model=exact` 按所有可能胡牌的对手分别计入实际赔额。`danger.payout_scale` 用对手采样胡牌的番额放大危险（`1 + scale×log2(倍数)`），`danger.exact_wall_threshold` 在牌墙剩不超过该张数时改用精确赔额模型。
+- 鸣牌和自摸默认先判断胡牌。配置 `win_policy` 后（`balanced-v9` 默认关闭，可用 JSON overlay 开启）：立即胡的倍数不超过上限（点炮 `max_immediate_multiplier_ron`、自摸 `max_immediate_multiplier_self_draw`）、牌墙至少剩 `min_wall` 张，且同规则续行模拟显示升级路线净分明显更高时，机器人会放弃小胡。自摸按当下未胡的付款人数估值。墙太短、抢杠、续行超时或失败时一律直接胡。续行可额外枚举最多 `break_tenpai_candidates` 个拆听高番候选，`fan_aware_rollout` 让模拟中的自己保留高番路线，`min_upgrade_rate`、`use_lower_bound`、`min_edge` 控制保守门槛。
+- 尾盘 rollout 用 `rule.Settle` 结算查大叫和查花猪。`endgame.action_ev` 可以在同批采样牌局上比较出牌、过牌、碰、直杠、暗杠和补杠，计入一炮多响、抢杠和杠后番。尾盘听牌比较按 `胡牌倍数 - endgame.danger_weight×危险度` 排序；权重为 0 时保持旧的高番优先顺序。决策失败时 Actor 优先执行合法胡牌，其余动作使用机械兜底。
 
 强度评测与调参（纯 CPU，无深度学习/GPU）：
 
 - `src/service/bot/arena` 默认用同一 seed 生成牌墙、庄家和换牌骰点，并轮转候选座位。`-opening legacy` 保留直接定缺的历史流程。`-replace-seats 0,1,2` 可固定替换三个座位，比较两组三机器人面对同一名高番对手时的战绩。报告含每手净分、各番数胡牌分布、5 番及以上赔付、放弃胡牌次数、下尾分位和决策延迟。
-- `high_fan_deal_in_loss` 统计每手每候选座因弃牌被胡 5 番及以上所付的分，含杠上炮。一炮多响按胡家分别计分。分组评测另有 `external_high_fan_deal_in_loss`，只统计付给未替换对手的部分。这两个指标均排除自摸和抢杠赔付，差值为负表示少赔。
-- `production` 对应当前生产快照。`balanced_v8`、`balanced_v7`、`balanced_v6`、`balanced_v5`、`balanced_v4`、`balanced_v3` 和 `balanced_v2` 可用于固定版本回放。可用独立的 `high_fan` 对手测试高番进攻，也可使用 `aggressive`、`defensive`、`efficiency`、`mechanical`、`configured:<path>` 或四座异构池。
+- `-session-hands 16` 把每手对局串成一场固定 16 手的场次：每手用版本化种子混合重新洗牌，庄家按上一手首位胡牌者轮转，候选/基线共享同一庄家路径。报告新增场次累计分、平均名次、第一/前二占比、场次分位数，并按手聚合胜率、平均胡番和赔付率；`-session-hands` 要求同时给 `-replace-seats`，`-seeds` 表示场次数。
+- `high_fan_deal_in_loss` 统计每手每候选座因弃牌被胡 5 番及以上所付的分，含杠上炮。一炮多响按胡家分别计分。分组评测另有 `external_high_fan_deal_in_loss`，只统计付给未替换对手的部分。这两个指标均排除自摸和抢杠赔付，差值为负表示少赔。每个座位结果另含 `fan_sources`（各番型出现次数）和 `fan_source_fan`（各番型累计番值），汇总到报告后可区分平胡、七对、清一色、根等来源。
+- `production` 对应当前生产快照（`balanced-v9`）。`balanced_v9`、`balanced_v8`、`balanced_v7`、`balanced_v6`、`balanced_v5`、`balanced_v4`、`balanced_v3` 和 `balanced_v2` 可用于固定版本回放。可用独立的 `high_fan` 对手测试高番进攻，`human_like` 提供更接近真人的高番/小胡取舍风格，也可使用 `aggressive`、`defensive`、`efficiency`、`mechanical`、`configured:<path>` 或四座异构池。`-mode h2h` 的候选与对手默认都是 `production`；v9 切换后默认组合是 v9 打自己，做版本对比时必须显式传 `-config-base balanced_v8` 和/或 `-opponents`。
 - 评测方法（P0 加固）：
   - 每个基准配置的指纹由 golden 测试锁定。采纳新默认时一并更新 `DefaultConfig`、生产快照和指纹，保留历史快照。
   - 同牌同流：h2h 中候选与基线同 seed、同 `HandId`、同对手池键，逐局重建 decider；`-deterministic` 用固定预算替代墙钟 deadline，结果可复现。
@@ -87,6 +88,18 @@
 
   原版深追对手配置可保存为 `deep-high-v5.json`。配置为 `{"version":"balanced-v5","fan_weight":14,"fan_potential_weight":6,"fan_potential_max_shanten":4,"claim_margin":4,"defense_weight":0.7,"enable_shape_dingque":true}`。
 
+- `balanced-v9` 为当前生产默认，目标是压低“被少数大牌反超”的尾部损失：保留 v8 的 `fan_weight=4`、`fan_potential_weight=4`、`claim_margin=2`，启用赔额感知危险 `danger.payout_scale=0.5`、`danger.exact_wall_threshold=16`、`danger.exact_scale=2`；`win_policy` 默认关闭，`endgame.danger_weight=0`。`balanced-v8` 快照与指纹保留用于回滚；`human_like` 作为真人风格对手（更保守的小胡取舍、较低赔额权重）参与 16 手场次评测。
+
+  v9 生产候选（赔额危险、`win_policy` 关闭）在 held-out offset 9300000/9400000 完成 2000 场×16 手门禁，`Adopt=false`：均值未超过 +0.05 且 CI 下界 ≤0。`win_policy` 的 2000 场消融在开发 offset 5000000 进行，所有变体相对 v8 回退：激进 −2.12/−2.38、保守 −2.35/−2.61、最小（只跳过 1 番）−0.14/−0.40；因此生产默认不启用小胡取舍，`win_policy` 代码、调参参数和测试保留，可通过 overlay 开启后重新评测。提高番权重的消融也没有收益：`fan_weight=6` 平均胡番仅 2.51→2.61，场次净分 +0.09/−0.18；`endgame.danger_weight` 在真实对局中几乎不触发（权重 5 时 2000 场仅 −0.01），默认置 0。
+
+  赔额感知危险在 human_like 桌把场次分标准差 97.5→77.7、P05 −148→−116、P01 −233→−192；均值 −0.85（95% CI −2.50 到 +0.82，未过采纳门但第一率 −0.49pp、平均名次 +0.0005 在护栏内）。混合桌均值 −0.07（−0.45 到 +0.32），尾部与 v8 持平。门禁无故障、无机械兜底；确定性 p95 0.3ms、p99 0.7ms，非确定性 200 场子集 p95 0.4ms、p99 0.8ms。
+
+  | 候选（2000 场×16 手） | 留出牌桌 | 场次净分差/场·座（95% CI） | 场次分 P05 | 场次分标准差 | 第一率 | 平均名次 |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: |
+  | 赔额危险 v9 | v8×3 + human_like | −0.067（−0.448 到 +0.316） | −118（v8 −118） | 80.1（v8 79.5） | 24.06%（v8 24.24%） | 2.489（v8 2.486） |
+  | 赔额危险 v9 | human_like×4 | −0.845（−2.496 到 +0.820） | −116（v8 −148） | 77.7（v8 97.5） | 24.03%（v8 24.52%） | 2.497（v8 2.498） |
+
+  调参 offset 5000000 的 2000 场消融：激进 WinPolicy −2.12/−2.38、保守 −2.35/−2.61、最小 −0.14/−0.40、仅赔额危险 +0.10/−0.16；`payout_scale` 0.5/1.0 与精确尾盘危险均落在噪声内，取 0.5 + 墙 16。
 - `balanced-v7` 将听牌估值改为按活张和剩余摸牌机会计算，启用 `race.meld_pressure_discount=0.5`，按仍在打牌的对手副露进度降低未成形高番路线的估值。碰牌每跳过一个未胡对手的摸牌机会，增加 `claim.skipped_draw_weight=0.75` 的估值，次数以剩余牌墙为上限。
 
   本轮完成 3,139,776 局。锁定候选后，用 40 个新种子区段与冻结的 `balanced_v6` 做真实换三张对照。快攻主场覆盖四座和两种对手顺序，三机器人对旧版高番覆盖四个对手座位。
@@ -179,9 +192,14 @@
     -config-base balanced_v5 -opponents balanced_v4,balanced_v4,balanced_v4,high_fan \
     -replace-seats 0,1,2 -adopt -max-p95-ms 500 -out v5-high-fan.json
   go run ./cmd/bot-tune -mode h2h -seeds 2000 -workers 10 -deterministic \
-    -config-base production -config delta.json -opponents production -max-p95-ms 500 -out h2h.json
+    -config-base balanced_v8 -config delta.json -opponents balanced_v8,balanced_v8,balanced_v8,production \
+    -max-p95-ms 500 -out h2h.json
   go run ./cmd/bot-tune -mode eval -seeds 2000 -seed-offset 2000000 -workers 10 \
     -config-base production -config delta.json -opponents production -adopt -max-p95-ms 500 -out gate.json
+  go run ./cmd/bot-tune -mode eval -opening physical -seeds 2000 -seed-offset 9300000 -session-hands 16 \
+    -config-base balanced_v9 -opponents balanced_v8,balanced_v8,balanced_v8,human_like \
+    -replace-seats 0,1,2 -deterministic -workers 8 -bootstrap seed -bootstrap-iterations 5000 \
+    -adopt -min-effect 0.05 -dump-seed-diffs v9-session.jsonl -out v9-session.json
   go run ./cmd/bot-tune -mode eval -opening physical -seeds 2000 -seed-offset 6600000 \
     -config-base balanced_v3 -opponents balanced_v3,balanced_v3,balanced_v3,high_fan \
     -replace-seats 0,1,2 -candidate current=current.json -candidate challenger=challenger.json \

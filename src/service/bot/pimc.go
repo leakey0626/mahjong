@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"math"
 	"math/rand"
 
 	"mahjong/src/constant"
@@ -24,6 +25,7 @@ type pimcState struct {
 	ourDraws   int
 	claims     bool
 	precise    bool
+	fanAware   bool
 }
 
 type discardClaim struct {
@@ -234,7 +236,7 @@ func (st *pimcState) takeTurn(seat int, fromTail bool) *discardClaim {
 	}
 	discard, remaining := st.chooseSimDiscard(seat, hand)
 	st.hands[seat] = remaining
-	return st.resolveDiscard(seat, discard, st.precise && fromTail, 0)
+	return st.resolveDiscard(seat, discard, st.precise && fromTail, 0, -1)
 }
 
 func (st *pimcState) selfDrawWin(seat int, hand []entity.Tile) bool {
@@ -264,11 +266,11 @@ func (st *pimcState) discardWin(seat int, tile entity.Tile) bool {
 }
 
 func (st *pimcState) afterDiscard(fromSeat int, tile entity.Tile) *discardClaim {
-	return st.resolveDiscard(fromSeat, tile, false, 0)
+	return st.resolveDiscard(fromSeat, tile, false, 0, -1)
 }
 
-func (st *pimcState) resolveDiscard(fromSeat int, tile entity.Tile, afterKong bool, ourClaim constant.ClaimKind) *discardClaim {
-	if st.resolveWinClaims(fromSeat, tile, afterKong, false) || (!st.claims && ourClaim == 0) || !tile.Valid() {
+func (st *pimcState) resolveDiscard(fromSeat int, tile entity.Tile, afterKong bool, ourClaim constant.ClaimKind, skipWinSeat int) *discardClaim {
+	if st.resolveWinClaims(fromSeat, tile, afterKong, false, skipWinSeat) || (!st.claims && ourClaim == 0) || !tile.Valid() {
 		return nil
 	}
 	if st.precise && len(st.wall) == 0 {
@@ -293,10 +295,10 @@ func (st *pimcState) resolveDiscard(fromSeat int, tile entity.Tile, afterKong bo
 	return nil
 }
 
-func (st *pimcState) resolveWinClaims(fromSeat int, tile entity.Tile, afterKong, robKong bool) bool {
+func (st *pimcState) resolveWinClaims(fromSeat int, tile entity.Tile, afterKong, robKong bool, skipWinSeat int) bool {
 	wonAny := false
 	for seat := 0; seat < constant.SeatCount; seat++ {
-		if seat == fromSeat || st.won[seat] || !st.discardWin(seat, tile) {
+		if seat == fromSeat || seat == skipWinSeat || st.won[seat] || !st.discardWin(seat, tile) {
 			continue
 		}
 		st.recordWin(seat, st.hands[seat], value.WinInput{
@@ -429,7 +431,7 @@ func (st *pimcState) chooseSimDiscard(seat int, hand []entity.Tile) (entity.Tile
 		}
 	}
 	if seat == st.ourSeat {
-		return st.session.engine.simulationDiscardTile(hand, len(st.melds[seat]))
+		return st.session.engine.simulationDiscardTileFanAware(st.seatObservation(seat), hand, st.melds[seat], st.fanAware)
 	}
 	tile := cheapDiscardTile(hand)
 	remaining, ok := removeOneTile(hand, tile)
@@ -460,6 +462,63 @@ func (e *Engine) simulationDiscardTile(hand []entity.Tile, meldCount int) (entit
 	}
 	if bestRemaining == nil {
 		return hand[len(hand)-1], hand[:len(hand)-1]
+	}
+	return bestTile, bestRemaining
+}
+
+func (e *Engine) simulationDiscardTileFanAware(
+	_ Observation,
+	hand []entity.Tile,
+	melds []entity.Meld,
+	fanAware bool,
+) (entity.Tile, []entity.Tile) {
+	if !fanAware || len(hand) == 0 {
+		return e.simulationDiscardTile(hand, len(melds))
+	}
+	bestTile := hand[0]
+	var bestRemaining []entity.Tile
+	bestShanten := 99
+	for _, candidate := range uniqueTiles(hand) {
+		remaining, ok := removeOneTile(hand, candidate)
+		if !ok {
+			continue
+		}
+		if shanten := e.shanten(remaining, len(melds)); shanten < bestShanten {
+			bestShanten = shanten
+		}
+	}
+	bestScore := math.Inf(-1)
+	for _, candidate := range uniqueTiles(hand) {
+		remaining, ok := removeOneTile(hand, candidate)
+		if !ok || e.shanten(remaining, len(melds)) != bestShanten {
+			continue
+		}
+		score := float64(heuristicFan(remaining, melds))
+		if len(melds) == 0 {
+			counts := countKinds(remaining)
+			if sevenPairsShanten(counts, e.config.EnableCorrectSevenPairs) <= bestShanten {
+				score += 2
+			}
+			pairs, triplets := 0, 0
+			for _, copies := range counts {
+				if copies >= 2 {
+					pairs++
+				}
+				if copies >= 3 {
+					triplets++
+				}
+			}
+			score += 0.1*float64(pairs) + 0.2*float64(triplets)
+		}
+		if score > bestScore+1e-9 ||
+			(score > bestScore-1e-9 && (bestRemaining == nil || kindIndex(candidate) < kindIndex(bestTile))) {
+			bestScore = score
+			bestTile = candidate
+			bestRemaining = remaining
+		}
+	}
+	if bestRemaining == nil {
+		return e.simulationDiscardTile(hand, len(melds))
 	}
 	return bestTile, bestRemaining
 }
@@ -529,13 +588,16 @@ func (st *pimcState) wonCount() int {
 	return count
 }
 
-func (st *pimcState) runEndgame() float64 {
+func (st *pimcState) runEndgame() (float64, bool) {
 	return st.runEndgameFrom(st.ourSeat, nil)
 }
 
-func (st *pimcState) runEndgameFrom(fromSeat int, claim *discardClaim) float64 {
+func (st *pimcState) runEndgameFrom(fromSeat int, claim *discardClaim) (float64, bool) {
 	seat := (fromSeat + 1) % constant.SeatCount
 	for {
+		if st.session.expired() {
+			return 0, false
+		}
 		if st.won[st.ourSeat] || st.wonCount() >= constant.SeatCount-1 {
 			break
 		}
@@ -544,7 +606,7 @@ func (st *pimcState) runEndgameFrom(fromSeat int, claim *discardClaim) float64 {
 			if claim.kong {
 				if len(st.wall) == 0 {
 					st.value += st.checkValue()
-					return st.value
+					return st.value, true
 				}
 				claim = st.takeTurn(actor, true)
 			} else {
@@ -563,7 +625,7 @@ func (st *pimcState) runEndgameFrom(fromSeat int, claim *discardClaim) float64 {
 		claim = st.takeTurn(seat, false)
 		seat = (seat + 1) % constant.SeatCount
 	}
-	return st.value
+	return st.value, true
 }
 
 func (st *pimcState) settleCheck() {

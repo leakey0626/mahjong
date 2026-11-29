@@ -44,6 +44,7 @@ type GameConfig struct {
 	DecisionTimeout time.Duration
 	Deterministic   bool
 	Opening         OpeningMode
+	DealerSeat      *int
 }
 
 // DecisionStats 汇总一个座位的决策调用次数、错误与耗时。
@@ -120,6 +121,8 @@ type SeatResult struct {
 	AddedKongs                int                       `json:"added_kongs"`
 	Tiles                     int                       `json:"tiles"`
 	Melds                     int                       `json:"melds"`
+	FanSources                map[string]int            `json:"fan_sources,omitempty"`
+	FanSourceFan              map[string]int64          `json:"fan_source_fan,omitempty"`
 	ScoreByKind               [scoreKindCount]int64     `json:"score_by_kind"`
 	Decisions                 DecisionStats             `json:"decisions"`
 }
@@ -132,6 +135,7 @@ type GameResult struct {
 	DealerSeat        int                            `json:"dealer_seat"`
 	OpeningDice       [2]int                         `json:"opening_dice"`
 	ExchangeDirection constant.ExchangeDirection     `json:"exchange_direction"`
+	FirstWinnerSeat   int                            `json:"first_winner_seat"`
 	Steps             int                            `json:"steps"`
 	Reason            constant.HandEndReason         `json:"reason"`
 	Seats             [constant.SeatCount]SeatResult `json:"seats"`
@@ -143,6 +147,9 @@ func RunGame(config GameConfig, rules rule.Engine, deciders [constant.SeatCount]
 	config = normalizeConfig(config)
 	if config.Opening != OpeningPhysical && config.Opening != OpeningLegacy {
 		return nil, fmt.Errorf("unknown opening mode %q", config.Opening)
+	}
+	if config.DealerSeat != nil && (*config.DealerSeat < 0 || *config.DealerSeat >= constant.SeatCount) {
+		return nil, fmt.Errorf("dealer seat %d out of range", *config.DealerSeat)
 	}
 	if rules == nil {
 		rules = rule.NewSichuan()
@@ -212,7 +219,7 @@ func newTable(config GameConfig) *entity.Table {
 			LastActiveAt: config.StartAt,
 		}
 	}
-	return &entity.Table{
+	table := &entity.Table{
 		Id:         config.TableId,
 		Config:     &entity.TableConfig{EnableBots: true},
 		Status:     constant.TableStatusWaiting,
@@ -221,6 +228,10 @@ func newTable(config GameConfig) *entity.Table {
 		Seats:      seats,
 		CreatedAt:  config.StartAt,
 	}
+	if config.DealerSeat != nil {
+		table.DealerSeat = *config.DealerSeat
+	}
+	return table
 }
 
 type emitter struct{}
@@ -245,7 +256,7 @@ type game struct {
 
 func (g *game) run() error {
 	if g.config.Opening == OpeningPhysical {
-		g.table.PreHand = rollOpeningDice(g.config.Seed, g.config.HandId)
+		g.table.PreHand = rollOpeningDice(g.config.Seed, g.config.HandId, g.config.DealerSeat)
 		if err := g.start.StartExchange(g.table, g.config.HandId, g.now, emitter{}); err != nil {
 			return fmt.Errorf("start physical hand: %w", err)
 		}
@@ -289,7 +300,7 @@ func (g *game) run() error {
 
 // rollOpeningDice reproduces the first-hand dealer and exchange rolls using a
 // stream separate from the wall shuffle. Neither depends on the deciders.
-func rollOpeningDice(seed int64, handID string) *entity.PreHand {
+func rollOpeningDice(seed int64, handID string, dealerOverride *int) *entity.PreHand {
 	const openingSalt = 0x5b862f42
 	rng := rand.New(rand.NewSource(seed ^ openingSalt))
 	rollDice := func() [2]int {
@@ -301,23 +312,27 @@ func rollOpeningDice(seed int64, handID string) *entity.PreHand {
 		Stage:       constant.PreHandDiceComplete,
 		RollingSeat: -1,
 	}
-	contenders := []int{0, 1, 2, 3}
-	for round := 1; ; round++ {
-		first := len(preparation.Rolls)
-		for _, seat := range contenders {
-			preparation.Rolls = append(preparation.Rolls, entity.DiceRoll{
-				SeatIndex: seat,
-				Stage:     constant.PreHandElectDealer,
-				Round:     round,
-				Dice:      rollDice(),
-			})
+	if dealerOverride != nil {
+		preparation.DealerSeat = *dealerOverride
+	} else {
+		contenders := []int{0, 1, 2, 3}
+		for round := 1; ; round++ {
+			first := len(preparation.Rolls)
+			for _, seat := range contenders {
+				preparation.Rolls = append(preparation.Rolls, entity.DiceRoll{
+					SeatIndex: seat,
+					Stage:     constant.PreHandElectDealer,
+					Round:     round,
+					Dice:      rollDice(),
+				})
+			}
+			contenders = entity.HighestDiceSeats(preparation.Rolls[first:])
+			if len(contenders) == 1 {
+				break
+			}
 		}
-		contenders = entity.HighestDiceSeats(preparation.Rolls[first:])
-		if len(contenders) == 1 {
-			break
-		}
+		preparation.DealerSeat = contenders[0]
 	}
-	preparation.DealerSeat = contenders[0]
 	for {
 		dice := rollDice()
 		preparation.Rolls = append(preparation.Rolls, entity.DiceRoll{
@@ -558,6 +573,7 @@ func (g *game) result() (*GameResult, error) {
 		Opening:           g.config.Opening,
 		DealerSeat:        current.DealerSeat,
 		ExchangeDirection: current.ExchangeDirection,
+		FirstWinnerSeat:   -1,
 		Steps:             g.steps,
 		Reason:            current.EndReason,
 		Faults:            append([]string(nil), g.faults...),
@@ -630,6 +646,19 @@ func recordWins(result *GameResult, wins []entity.Win) {
 		seatResult := &result.Seats[win.Seat]
 		seatResult.Wins++
 		seatResult.WinFanTotal += win.FanTotal
+		if result.FirstWinnerSeat < 0 {
+			result.FirstWinnerSeat = win.Seat
+		}
+		if len(win.Fans) > 0 {
+			if seatResult.FanSources == nil {
+				seatResult.FanSources = make(map[string]int)
+				seatResult.FanSourceFan = make(map[string]int64)
+			}
+			for _, item := range win.Fans {
+				seatResult.FanSources[item.Name]++
+				seatResult.FanSourceFan[item.Name] += item.Fan
+			}
+		}
 		if win.FanTotal >= highFanThreshold {
 			for _, payer := range win.Payers {
 				result.Seats[payer].HighFanLoss += win.Multiplier

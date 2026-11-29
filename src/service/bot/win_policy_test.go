@@ -24,7 +24,7 @@ func TestSmallWinPolicyDeclinesRonWhenTheRemainingWallSupportsAnUpgrade(t *testi
 	}
 	config := DefaultConfig()
 	assertWinDecision(t, rules, config, observation, constant.ClaimKindHu)
-	config.WinPolicy = &WinPolicyConfig{MinWall: 2}
+	config.WinPolicy = &WinPolicyConfig{MinWall: intPtr(2)}
 	assertWinDecision(t, rules, config, observation, constant.ClaimKindPass)
 	observation.CurrentClaimWindow.RobKong = true
 	assertWinDecision(t, rules, config, observation, constant.ClaimKindHu)
@@ -39,7 +39,7 @@ func TestSmallWinPolicyOnlyDeclinesSelfDrawWithAnAffordableAlternative(t *testin
 	observation.OwnDrawn = &winningTile
 	observation.TurnOptions = []entity.ClaimOption{smallWinOption(t, rules, observation, winningTile, true)}
 	config := DefaultConfig()
-	config.WinPolicy = &WinPolicyConfig{MinWall: 2, Rollouts: 64}
+	config.WinPolicy = &WinPolicyConfig{MinWall: intPtr(2), Rollouts: intPtr(64)}
 	decision := assertWinDecision(t, rules, config, observation, 0)
 	if decision.Tile != winningTile {
 		t.Fatalf("discard = %v, want edge tile %v", decision.Tile, winningTile)
@@ -54,8 +54,8 @@ func TestSmallWinPolicyUsesAConservativeNetValue(t *testing.T) {
 		risky.record(8, i < 1)
 		steady.record(8, true)
 	}
-	if risky.conservativeValue() >= steady.conservativeValue() || steady.conservativeValue() != 8 {
-		t.Fatalf("too few upgrades qualified: risky=%v steady=%v", risky.conservativeValue(), steady.conservativeValue())
+	if risky.conservativeValue(0.125, true) >= steady.conservativeValue(0.125, true) || steady.conservativeValue(0.125, true) != 8 {
+		t.Fatalf("too few upgrades qualified: risky=%v steady=%v", risky.conservativeValue(0.125, true), steady.conservativeValue(0.125, true))
 	}
 }
 

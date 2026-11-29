@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	"mahjong/src/constant"
 	"mahjong/src/domain/rule"
 )
 
@@ -46,15 +47,18 @@ type DangerConfig struct {
 	SujiPenalty            float64 `json:"suji_penalty,omitempty"`
 	VisibleWallPenalty     float64 `json:"visible_wall_penalty,omitempty"`
 	ProgressWeight         float64 `json:"progress_weight,omitempty"`
+	PayoutScale            float64 `json:"payout_scale,omitempty"`
+	ExactWallThreshold     int     `json:"exact_wall_threshold,omitempty"`
 }
 
 // EndgameConfig 控制尾盘决策模式与 rollout 预算。
 type EndgameConfig struct {
-	Mode           string `json:"mode"`
-	Rollouts       int    `json:"rollouts"`
-	Candidates     int    `json:"candidates"`
-	SimulateClaims bool   `json:"simulate_claims,omitempty"`
-	ActionEV       bool   `json:"action_ev,omitempty"`
+	Mode           string  `json:"mode"`
+	Rollouts       int     `json:"rollouts"`
+	Candidates     int     `json:"candidates"`
+	SimulateClaims bool    `json:"simulate_claims,omitempty"`
+	ActionEV       bool    `json:"action_ev,omitempty"`
+	DangerWeight   float64 `json:"danger_weight,omitempty"`
 }
 
 // KongConfig 控制杠后补牌、续行估值、杠后危险与抢杠风险。
@@ -92,11 +96,12 @@ type RaceConfig struct {
 type Config struct {
 	Version string `json:"version"`
 
-	DefenseWeight     float64 `json:"defense_weight"`
-	FanWeight         float64 `json:"fan_weight"`
-	ClaimMargin       float64 `json:"claim_margin"`
-	KongRiskAverse    float64 `json:"kong_risk_aversion"`
-	TenpaiBonus       float64 `json:"tenpai_bonus"`
+	DefenseWeight  float64 `json:"defense_weight"`
+	FanWeight      float64 `json:"fan_weight"`
+	ClaimMargin    float64 `json:"claim_margin"`
+	KongRiskAverse float64 `json:"kong_risk_aversion"`
+	TenpaiBonus    float64 `json:"tenpai_bonus"`
+	// Deprecated: 未参与决策，仅为历史配置与冻结指纹兼容保留。
 	EndgameRiskWeight float64 `json:"endgame_risk_weight"`
 	WallLowThreshold  int     `json:"wall_low_threshold"`
 
@@ -135,7 +140,7 @@ type Config struct {
 	WinPolicy *WinPolicyConfig `json:"win_policy,omitempty"`
 }
 
-const defaultConfigVersion = "balanced-v8"
+const defaultConfigVersion = "balanced-v9"
 
 // DefaultConfig 返回当前生产使用的均衡参数。
 func DefaultConfig() Config {
@@ -187,12 +192,14 @@ func DefaultConfig() Config {
 			TieWindow:     5,
 		},
 		Danger: DangerConfig{
-			Model:           "max",
-			Sampling:        "uniform",
-			MinSampleWeight: 0.05,
-			ExactScale:      1,
-			PongRiskWeight:  0.4,
-			KongRiskWeight:  1.2,
+			Model:              "max",
+			Sampling:           "uniform",
+			MinSampleWeight:    0.05,
+			ExactScale:         2,
+			PongRiskWeight:     0.4,
+			KongRiskWeight:     1.2,
+			PayoutScale:        0.5,
+			ExactWallThreshold: 16,
 		},
 		Endgame: EndgameConfig{
 			Mode:       "dict",
@@ -218,6 +225,14 @@ func DefaultConfig() Config {
 		},
 	}
 }
+
+func intPtr(value int) *int { return &value }
+
+func int64Ptr(value int64) *int64 { return &value }
+
+func float64Ptr(value float64) *float64 { return &value }
+
+func boolPtr(value bool) *bool { return &value }
 
 // Validate 校验并收敛参数到安全范围。
 func (c *Config) Validate() error {
@@ -362,6 +377,12 @@ func (d DangerConfig) validate() error {
 	if d.ProgressWeight < 0 {
 		return errors.New("danger progress weight must not be negative")
 	}
+	if d.PayoutScale < 0 || d.PayoutScale > 2 || math.IsNaN(d.PayoutScale) || math.IsInf(d.PayoutScale, 0) {
+		return errors.New("danger payout scale must be in [0,2]")
+	}
+	if d.ExactWallThreshold < 0 || d.ExactWallThreshold > constant.WallSize {
+		return errors.New("danger exact wall threshold out of range")
+	}
 	return nil
 }
 
@@ -373,6 +394,9 @@ func (e EndgameConfig) validate(budget BudgetConfig) error {
 	}
 	if e.ActionEV && e.Mode != "rollout" {
 		return errors.New("endgame action EV requires rollout mode")
+	}
+	if e.DangerWeight < 0 || e.DangerWeight > 5 || math.IsNaN(e.DangerWeight) || math.IsInf(e.DangerWeight, 0) {
+		return errors.New("endgame danger weight must be in [0,5]")
 	}
 	if e.Mode == "rollout" {
 		if e.Rollouts <= 0 || e.Candidates <= 0 {
@@ -404,12 +428,16 @@ func (e *Engine) Config() Config {
 	return e.config.clone()
 }
 
-func (c Config) clone() Config {
+// Clone 返回配置的深拷贝，修改副本不会影响原配置。
+func (c Config) Clone() Config {
 	if c.WinPolicy != nil {
-		policy := *c.WinPolicy
-		c.WinPolicy = &policy
+		c.WinPolicy = c.WinPolicy.Clone()
 	}
 	return c
+}
+
+func (c Config) clone() Config {
+	return c.Clone()
 }
 
 // Fingerprint 返回配置内容的稳定哈希，用于基准报告与缓存键。

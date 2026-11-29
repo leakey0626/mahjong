@@ -185,7 +185,7 @@ func TestExactDangerUsesSummedLoss(t *testing.T) {
 		tilesOf(constant.SuitTiao, 5, 5, 3, 4),
 	)
 	handTwo := concatTiles(tilesOf(constant.SuitTiao, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 3, 4))
-	config := DefaultConfig()
+	config := legacyConfig()
 	config.Danger.Model = "exact"
 	config.Danger.PongRiskWeight = 0
 	config.Danger.KongRiskWeight = 0
@@ -328,7 +328,7 @@ func TestDangerReadProgressWeight(t *testing.T) {
 func manualSampler(observation Observation, rules rule.Engine, hands ...[]entity.Tile) *safetySampler {
 	sampler := &safetySampler{
 		observation: observation,
-		config:      DefaultConfig(),
+		config:      legacyConfig(),
 		rules:       rules,
 	}
 	active := make([]int, 0, len(hands))

@@ -76,7 +76,12 @@ func (s *decisionSession) endgameChoose(
 			state := newPIMCState(s, set, wall, hand)
 			state.claims = config.SimulateClaims
 			state.afterDiscard(observation.Seat, candidates[index].tile)
-			delta[index] = state.runEndgame()
+			value, ok := state.runEndgame()
+			if !ok {
+				complete = false
+				break
+			}
+			delta[index] = value
 		}
 		if !complete {
 			break

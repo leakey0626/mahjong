@@ -55,8 +55,55 @@ func (Mechanical) Decide(_ context.Context, observation bot.Observation) (bot.De
 
 // FrozenProductionConfig returns the current production benchmark snapshot.
 func FrozenProductionConfig() bot.Config {
-	return FrozenBalancedV8Config()
+	return FrozenBalancedV9Config()
 }
+
+// FrozenBalancedV9Config preserves the balanced-v9 strategy for comparisons.
+func FrozenBalancedV9Config() bot.Config {
+	config := FrozenBalancedV8Config()
+	config.Version = "balanced-v9"
+	config.FanWeight = 4
+	config.ClaimMargin = 2
+	config.FanPotentialWeight = 4
+	config.Danger.ExactScale = 2
+	config.Danger.PayoutScale = 0.5
+	config.Danger.ExactWallThreshold = 16
+	config.Endgame.DangerWeight = 0
+	config.WinPolicy = nil
+	return config
+}
+
+// FrozenHumanLikeConfig approximates an aggressive human who protects big hands.
+func FrozenHumanLikeConfig() bot.Config {
+	config := FrozenBalancedV8Config()
+	config.Version = "human-like"
+	config.FanWeight = 6
+	config.ClaimMargin = 3
+	config.FanPotentialWeight = 6
+	config.Danger.PayoutScale = 0.1
+	config.Endgame.DangerWeight = 0.3
+	config.WinPolicy = &bot.WinPolicyConfig{
+		MinWall:                        arenaIntPtr(8),
+		MaxImmediateMultiplierRon:      arenaInt64Ptr(8),
+		MaxImmediateMultiplierSelfDraw: arenaInt64Ptr(4),
+		MinUpgradeMultiple:             arenaFloat64Ptr(1.5),
+		MinEdge:                        arenaFloat64Ptr(0.3),
+		Rollouts:                       arenaIntPtr(16),
+		MinUpgradeRate:                 arenaFloat64Ptr(0.10),
+		UseLowerBound:                  arenaBoolPtr(true),
+		BreakTenpaiCandidates:          arenaIntPtr(1),
+		FanAwareRollout:                arenaBoolPtr(true),
+	}
+	return config
+}
+
+func arenaIntPtr(value int) *int { return &value }
+
+func arenaInt64Ptr(value int64) *int64 { return &value }
+
+func arenaFloat64Ptr(value float64) *float64 { return &value }
+
+func arenaBoolPtr(value bool) *bool { return &value }
 
 // FrozenBalancedV8Config preserves the balanced-v8 strategy for comparisons.
 func FrozenBalancedV8Config() bot.Config {

@@ -45,7 +45,7 @@ func tuningParameters() []floatParam {
 		},
 		{
 			name:       "claim_margin",
-			values:     []float64{0.35, 0.55, 0.8, 1.2, 2.0, 4.0},
+			values:     []float64{0.35, 0.55, 0.8, 1.2, 2.0, 3.0, 4.0},
 			read:       func(config bot.Config) float64 { return config.ClaimMargin },
 			write:      func(config *bot.Config, value float64) { config.ClaimMargin = value },
 			applicable: func(config bot.Config) bool { return config.EnableClaims },
@@ -107,13 +107,13 @@ func tuningParameters() []floatParam {
 		},
 		{
 			name:   "fan_potential_weight",
-			values: []float64{0, 0.5, 1, 2},
+			values: []float64{0, 0.5, 1, 2, 4, 6, 8},
 			read:   func(config bot.Config) float64 { return config.FanPotentialWeight },
 			write:  func(config *bot.Config, value float64) { config.FanPotentialWeight = value },
 		},
 		{
 			name:       "fan_potential_max_shanten",
-			values:     []float64{1, 2, 3},
+			values:     []float64{1, 2, 3, 4},
 			read:       func(config bot.Config) float64 { return float64(config.FanPotentialMaxShanten) },
 			write:      func(config *bot.Config, value float64) { config.FanPotentialMaxShanten = int(value) },
 			applicable: func(config bot.Config) bool { return config.FanPotentialWeight > 0 },
@@ -130,6 +130,20 @@ func tuningParameters() []floatParam {
 			read:       func(config bot.Config) float64 { return config.Danger.ExactScale },
 			write:      func(config *bot.Config, value float64) { config.Danger.ExactScale = value },
 			applicable: func(config bot.Config) bool { return config.Danger.Model == "exact" },
+		},
+		{
+			name:       "danger_payout_scale",
+			values:     []float64{0, 0.1, 0.2, 0.4},
+			read:       func(config bot.Config) float64 { return config.Danger.PayoutScale },
+			write:      func(config *bot.Config, value float64) { config.Danger.PayoutScale = value },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
+		},
+		{
+			name:       "danger_exact_wall_threshold",
+			values:     []float64{0, 4, 8, 12},
+			read:       func(config bot.Config) float64 { return float64(config.Danger.ExactWallThreshold) },
+			write:      func(config *bot.Config, value float64) { config.Danger.ExactWallThreshold = int(value) },
+			applicable: func(config bot.Config) bool { return config.DefenseWeight > 0 },
 		},
 		{
 			name:       "race_payer_scale",
@@ -230,6 +244,13 @@ func tuningParameters() []floatParam {
 			applicable: func(config bot.Config) bool { return config.Endgame.Mode == "rollout" },
 		},
 		{
+			name:       "endgame_danger_weight",
+			values:     []float64{0, 0.2, 0.3, 0.5, 1},
+			read:       func(config bot.Config) float64 { return config.Endgame.DangerWeight },
+			write:      func(config *bot.Config, value float64) { config.Endgame.DangerWeight = value },
+			applicable: func(config bot.Config) bool { return config.EnableEndgameEV },
+		},
+		{
 			name:       "pimc_rollouts",
 			values:     []float64{4, 8, 16, 32},
 			read:       func(config bot.Config) float64 { return float64(config.PIMC.Rollouts) },
@@ -290,6 +311,76 @@ func tuningParameters() []floatParam {
 			read:       func(config bot.Config) float64 { return float64(config.Budget.DingqueHorizon) },
 			write:      func(config *bot.Config, value float64) { config.Budget.DingqueHorizon = int(value) },
 			applicable: func(config bot.Config) bool { return config.EnableDingqueMC },
+		},
+		{
+			name:       "win_policy_min_wall",
+			values:     []float64{0, 6, 8, 12, 18},
+			read:       func(config bot.Config) float64 { return float64(winPolicyInt(config.WinPolicy, "min_wall")) },
+			write:      func(config *bot.Config, value float64) { ensureWinPolicy(config).MinWall = paramIntPtr(int(value)) },
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:   "win_policy_max_ron",
+			values: []float64{0, 4, 8, 16, 32},
+			read:   func(config bot.Config) float64 { return float64(winPolicyRonCap(config.WinPolicy)) },
+			write: func(config *bot.Config, value float64) {
+				ensureWinPolicy(config).MaxImmediateMultiplierRon = paramInt64Ptr(int64(value))
+			},
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:   "win_policy_max_self_draw",
+			values: []float64{0, 1, 2, 4, 8},
+			read:   func(config bot.Config) float64 { return float64(winPolicySelfCap(config.WinPolicy)) },
+			write: func(config *bot.Config, value float64) {
+				ensureWinPolicy(config).MaxImmediateMultiplierSelfDraw = paramInt64Ptr(int64(value))
+			},
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:   "win_policy_min_upgrade_multiple",
+			values: []float64{0, 1.2, 1.5, 2, 3},
+			read:   func(config bot.Config) float64 { return winPolicyFloat(config.WinPolicy, "min_upgrade_multiple") },
+			write: func(config *bot.Config, value float64) {
+				ensureWinPolicy(config).MinUpgradeMultiple = paramFloat64Ptr(value)
+			},
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:   "win_policy_min_edge",
+			values: []float64{0, 0.2, 0.3, 0.5},
+			read:   func(config bot.Config) float64 { return winPolicyFloat(config.WinPolicy, "min_edge") },
+			write: func(config *bot.Config, value float64) {
+				ensureWinPolicy(config).MinEdge = paramFloat64Ptr(value)
+			},
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:       "win_policy_rollouts",
+			values:     []float64{8, 16, 32, 64, 128},
+			read:       func(config bot.Config) float64 { return float64(winPolicyInt(config.WinPolicy, "rollouts")) },
+			write:      func(config *bot.Config, value float64) { ensureWinPolicy(config).Rollouts = paramIntPtr(int(value)) },
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:   "win_policy_min_upgrade_rate",
+			values: []float64{0, 0.05, 0.08, 0.125, 0.25},
+			read:   func(config bot.Config) float64 { return winPolicyFloat(config.WinPolicy, "min_upgrade_rate") },
+			write: func(config *bot.Config, value float64) {
+				ensureWinPolicy(config).MinUpgradeRate = paramFloat64Ptr(value)
+			},
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
+		},
+		{
+			name:   "win_policy_break_tenpai",
+			values: []float64{0, 1, 2, 3},
+			read: func(config bot.Config) float64 {
+				return float64(winPolicyInt(config.WinPolicy, "break_tenpai_candidates"))
+			},
+			write: func(config *bot.Config, value float64) {
+				ensureWinPolicy(config).BreakTenpaiCandidates = paramIntPtr(int(value))
+			},
+			applicable: func(config bot.Config) bool { return config.WinPolicy != nil },
 		},
 	}
 }
@@ -410,8 +501,122 @@ func tuningToggles() []toggleParam {
 			read:  func(config bot.Config) bool { return config.Race.Enabled },
 			write: func(config *bot.Config, value bool) { config.Race.Enabled = value },
 		},
+		{
+			name: "win_policy_enabled",
+			read: func(config bot.Config) bool { return config.WinPolicy != nil },
+			write: func(config *bot.Config, value bool) {
+				if value {
+					ensureWinPolicy(config)
+					return
+				}
+				config.WinPolicy = nil
+			},
+		},
+		{
+			name: "win_policy_use_lower_bound",
+			read: func(config bot.Config) bool {
+				if config.WinPolicy == nil || config.WinPolicy.UseLowerBound == nil {
+					return true
+				}
+				return *config.WinPolicy.UseLowerBound
+			},
+			write: func(config *bot.Config, value bool) {
+				ensureWinPolicy(config).UseLowerBound = paramBoolPtr(value)
+			},
+		},
+		{
+			name: "win_policy_fan_aware",
+			read: func(config bot.Config) bool {
+				if config.WinPolicy == nil || config.WinPolicy.FanAwareRollout == nil {
+					return false
+				}
+				return *config.WinPolicy.FanAwareRollout
+			},
+			write: func(config *bot.Config, value bool) {
+				ensureWinPolicy(config).FanAwareRollout = paramBoolPtr(value)
+			},
+		},
 	}
 }
+
+func ensureWinPolicy(config *bot.Config) *bot.WinPolicyConfig {
+	if config.WinPolicy == nil {
+		config.WinPolicy = &bot.WinPolicyConfig{}
+	}
+	return config.WinPolicy
+}
+
+func winPolicyInt(policy *bot.WinPolicyConfig, field string) int {
+	if policy == nil {
+		return 0
+	}
+	var value *int
+	switch field {
+	case "min_wall":
+		value = policy.MinWall
+	case "rollouts":
+		value = policy.Rollouts
+	case "break_tenpai_candidates":
+		value = policy.BreakTenpaiCandidates
+	}
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func winPolicyFloat(policy *bot.WinPolicyConfig, field string) float64 {
+	if policy == nil {
+		return 0
+	}
+	var value *float64
+	switch field {
+	case "min_upgrade_multiple":
+		value = policy.MinUpgradeMultiple
+	case "min_edge":
+		value = policy.MinEdge
+	case "min_upgrade_rate":
+		value = policy.MinUpgradeRate
+	}
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func winPolicyRonCap(policy *bot.WinPolicyConfig) int64 {
+	if policy == nil {
+		return 0
+	}
+	if policy.MaxImmediateMultiplierRon != nil {
+		return *policy.MaxImmediateMultiplierRon
+	}
+	if policy.MaxImmediateMultiplier != nil {
+		return *policy.MaxImmediateMultiplier
+	}
+	return 0
+}
+
+func winPolicySelfCap(policy *bot.WinPolicyConfig) int64 {
+	if policy == nil {
+		return 0
+	}
+	if policy.MaxImmediateMultiplierSelfDraw != nil {
+		return *policy.MaxImmediateMultiplierSelfDraw
+	}
+	if policy.MaxImmediateMultiplier != nil {
+		return *policy.MaxImmediateMultiplier
+	}
+	return 0
+}
+
+func paramIntPtr(value int) *int { return &value }
+
+func paramInt64Ptr(value int64) *int64 { return &value }
+
+func paramFloat64Ptr(value float64) *float64 { return &value }
+
+func paramBoolPtr(value bool) *bool { return &value }
 
 func runSweep(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]*Evaluation, bot.Config, error) {
 	baseEval, err := r.evaluate("sweep/base", base, seeds, pool)
@@ -420,7 +625,7 @@ func runSweep(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]*
 	}
 	logEval(baseEval)
 	evaluations := []*Evaluation{baseEval}
-	best := base
+	best := base.Clone()
 	for _, param := range tuningParameters() {
 		if param.applicable != nil && !param.applicable(base) {
 			continue
@@ -432,7 +637,7 @@ func runSweep(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]*
 			if value == baseValue {
 				continue
 			}
-			candidate := base
+			candidate := base.Clone()
 			param.write(&candidate, value)
 			if err := candidate.Validate(); err != nil {
 				log.Printf("sweep/%s=%g skipped: %v", param.name, value, err)
@@ -454,7 +659,7 @@ func runSweep(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]*
 	}
 	for _, toggle := range tuningToggles() {
 		baseValue := toggle.read(base)
-		candidate := base
+		candidate := base.Clone()
 		toggle.write(&candidate, !baseValue)
 		label := fmt.Sprintf("sweep/%s=%v", toggle.name, !baseValue)
 		evaluation, evalErr := r.evaluate(label, candidate, seeds, pool)
@@ -477,13 +682,13 @@ func runSearch(r *runner, start bot.Config, seeds []int64, pool opponentPool, it
 	}
 	logEval(bestEval)
 	evaluations := []*Evaluation{bestEval}
-	best := start
+	best := start.Clone()
 	params := tuningParameters()
 	toggles := tuningToggles()
 	rng := rand.New(rand.NewSource(searchSeed))
 	stall := 0
 	for iteration := 0; iteration < iterations; iteration++ {
-		candidate := best
+		candidate := best.Clone()
 		changes := 1 + rng.Intn(2)
 		names := make([]string, 0, changes)
 		for change := 0; change < changes; change++ {
@@ -605,6 +810,7 @@ func runAblate(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]
 			config.Endgame.Candidates = 3
 			config.Endgame.SimulateClaims = true
 		}},
+		{"ablate/win_policy_off", func(config *bot.Config) { config.WinPolicy = nil }},
 		{"ablate/budget_low", func(config *bot.Config) {
 			config.Budget.SafetySamples = 4
 			config.Budget.TopCandidates = 3
@@ -620,7 +826,7 @@ func runAblate(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]
 	}
 	evaluations := make([]*Evaluation, 0, len(variants))
 	for _, variant := range variants {
-		candidate := base
+		candidate := base.Clone()
 		if variant.mutate != nil {
 			variant.mutate(&candidate)
 		}

@@ -12,7 +12,7 @@ import (
 )
 
 func endgameTestSession(rules rule.Engine, observation Observation) *decisionSession {
-	config := DefaultConfig()
+	config := legacyConfig()
 	config.Budget.Deterministic = true
 	config.EnableEndgameEV = true
 	config.WallLowThreshold = 6
@@ -243,7 +243,7 @@ func TestEndgameCheckSkipsWinnersAndThreeWins(t *testing.T) {
 	if check <= 0 {
 		t.Fatalf("listener check value = %v, want positive", check)
 	}
-	value := state.runEndgame()
+	value, _ := state.runEndgame()
 	if value != check {
 		t.Fatalf("runEndgame check = %v, want %v", value, check)
 	}
@@ -253,7 +253,7 @@ func TestEndgameCheckSkipsWinnersAndThreeWins(t *testing.T) {
 	state.won[2] = true
 	state.won[3] = true
 	before := state.value
-	if value := state.runEndgame(); value != before {
+	if value, _ := state.runEndgame(); value != before {
 		t.Fatalf("three wins value = %v, want unchanged %v", value, before)
 	}
 }
@@ -274,7 +274,7 @@ func TestEndgameLastTileStillChecks(t *testing.T) {
 	session := endgameTestSession(rules, observation)
 	wall := tilesOf(constant.SuitWan, 9)
 	state := endgameState(session, 0, listener, wall, [constant.SeatCount][]entity.Tile{0: listener, 1: garbage, 2: garbage, 3: garbage})
-	value := state.runEndgame()
+	value, _ := state.runEndgame()
 	if len(state.wall) != 0 {
 		t.Fatalf("wall left = %d, want 0", len(state.wall))
 	}
@@ -307,7 +307,7 @@ func TestEndgameRolloutStopsAtOurWin(t *testing.T) {
 		tilesOf(constant.SuitTiao, 5),
 	)
 	state := endgameState(session, 1, hand, wall, [constant.SeatCount][]entity.Tile{0: garbage, 1: hand, 2: garbage, 3: garbage})
-	value := state.runEndgame()
+	value, _ := state.runEndgame()
 	if !state.won[1] {
 		t.Fatalf("our seat did not win self draw")
 	}
@@ -454,7 +454,7 @@ func endgameChooseFixture(t *testing.T, mode string) (*decisionSession, Observat
 	observation.Discards[1] = tilesOf(constant.SuitWan, 4)
 	observation.Discards[2] = tilesOf(constant.SuitTiao, 9)
 	observation.Discards[3] = tilesOf(constant.SuitTong, 2, 2)
-	config := DefaultConfig()
+	config := legacyConfig()
 	config.Budget.Deterministic = true
 	config.EnableEndgameEV = true
 	config.WallLowThreshold = 6
@@ -570,7 +570,7 @@ func TestEndgameClaimsRolloutTerminates(t *testing.T) {
 		for draw := 0; draw < 6; draw++ {
 			state.wall = append(state.wall, kindTile(rng.Intn(tileKindCount)))
 		}
-		value := state.runEndgame()
+		value, _ := state.runEndgame()
 		if value != value {
 			t.Fatalf("trial %d produced NaN", trial)
 		}
