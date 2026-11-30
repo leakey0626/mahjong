@@ -251,10 +251,10 @@ func TestEvaluateFanPatterns(t *testing.T) {
 			wantPattern: "清一色",
 		},
 		{
-			name:        "qing dui",
+			name:        "qing peng",
 			concealed:   "111w222w333w444w55w",
 			wantTotal:   5,
-			wantPattern: "清对",
+			wantPattern: "清碰",
 		},
 		{
 			name:        "qi dui",
@@ -287,11 +287,11 @@ func TestEvaluateFanPatterns(t *testing.T) {
 			wantPattern: "清龙七对",
 		},
 		{
-			name:        "qing dui jin gou diao",
+			name:        "qing peng jin gou diao",
 			concealed:   "55w",
 			melds:       []entity.Meld{testPong(constant.SuitWan, 1), testPong(constant.SuitWan, 2), testPong(constant.SuitWan, 3), testPong(constant.SuitWan, 4)},
 			wantTotal:   5,
-			wantPattern: "清对",
+			wantPattern: "清碰",
 		},
 		{
 			name:        "four concealed kongs exclude men qing and jin gou diao",

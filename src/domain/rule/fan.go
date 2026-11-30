@@ -19,7 +19,7 @@ type fanResult struct {
 func standardCandidate(allTriplets bool, sameSuit bool) fanCandidate {
 	switch {
 	case sameSuit && allTriplets:
-		return fanCandidate{name: "清对", fan: 4}
+		return fanCandidate{name: "清碰", fan: 4}
 	case sameSuit:
 		return fanCandidate{name: "清一色", fan: 3}
 	case allTriplets:
