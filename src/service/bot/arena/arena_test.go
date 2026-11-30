@@ -225,14 +225,14 @@ func TestArenaErrorIsolatesToFallback(t *testing.T) {
 	}
 }
 
-func TestArenaBalancedSelfPlay(t *testing.T) {
+func TestArenaDefaultSelfPlay(t *testing.T) {
 	if testing.Short() {
-		t.Skip("balanced self play is expensive")
+		t.Skip("default self play is expensive")
 	}
-	config := fastBalancedConfig()
+	config := bot.DefaultConfig()
 	var deciders [constant.SeatCount]bot.Decider
 	for seat := 0; seat < constant.SeatCount; seat++ {
-		deciders[seat] = bot.NewEngine(rule.NewSichuan(), config)
+		deciders[seat] = bot.NewEngine(config)
 	}
 	for _, seed := range []int64{11, 12} {
 		result, err := arena.RunGame(arena.GameConfig{Seed: seed}, rule.NewSichuan(), deciders)
@@ -285,17 +285,6 @@ func TestSummarizeFiltersSeats(t *testing.T) {
 	if seatZero.Seats != 1 || seatZero.AvgScore != 10 || seatZero.AvgWinFan != 5 {
 		t.Fatalf("seat zero summary = %+v", seatZero)
 	}
-}
-
-func fastBalancedConfig() bot.Config {
-	config := bot.DefaultConfig()
-	config.Budget.DingqueSamples = 4
-	config.Budget.SafetySamples = 4
-	config.Budget.KongSamples = 2
-	config.Budget.TopCandidates = 3
-	config.Budget.DecisionLimitMS = 300
-	config.PIMC.Enabled = false
-	return config
 }
 
 type panicDecider struct{}

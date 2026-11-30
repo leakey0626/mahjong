@@ -24,6 +24,9 @@ const TaskKindDiscard = TaskKindTurn
 // ErrNotImplemented 表示决策引擎尚未实现，调用方应走机械兜底。
 var ErrNotImplemented = errors.New("bot decider is not implemented")
 
+// ErrNoDecision 表示当前 Observation 没有可执行的决策。
+var ErrNoDecision = errors.New("bot has no decision for this observation")
+
 // ObservedClaimWindow 是机器人本人在鸣牌窗口中可见的部分。
 type ObservedClaimWindow struct {
 	WindowId   string

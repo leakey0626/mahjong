@@ -7,6 +7,18 @@ import (
 	"mahjong/src/domain/entity"
 )
 
+func tile(suit constant.Suit, rank int) entity.Tile {
+	return entity.Tile{Suit: suit, Rank: constant.Rank(rank)}
+}
+
+func tilesOf(suit constant.Suit, ranks ...int) []entity.Tile {
+	result := make([]entity.Tile, 0, len(ranks))
+	for _, rank := range ranks {
+		result = append(result, tile(suit, rank))
+	}
+	return result
+}
+
 func testWall() *entity.Wall {
 	wall := entity.NewWall()
 	wall.Draw()
