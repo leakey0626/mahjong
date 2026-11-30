@@ -78,6 +78,19 @@ type RemoveBotCommand struct {
 
 func (RemoveBotCommand) commandKind() constant.CommandKind { return constant.CommandKindRemoveBot }
 
+// ReserveBotCommand 让观战者预定一只机器人的座位，本手结束后自动入座。
+type ReserveBotCommand struct {
+	BotUserId int64
+	SeatIndex int
+}
+
+func (ReserveBotCommand) commandKind() constant.CommandKind { return constant.CommandKindReserveBot }
+
+// FillBotsCommand 用随机不重复的系统机器人填满所有空位。
+type FillBotsCommand struct{}
+
+func (FillBotsCommand) commandKind() constant.CommandKind { return constant.CommandKindFillBots }
+
 // ClaimCommand 是碰/杠/胡或自己回合的暗杠/补杠/自摸命令。
 type ClaimCommand struct {
 	HandId    string

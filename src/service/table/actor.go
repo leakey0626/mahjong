@@ -80,6 +80,7 @@ type Actor struct {
 	lastSeenSeq        map[int64]int64
 	finalViews         map[int64]*value.TableView
 	avatarGiftReadyAt  map[int64]time.Time
+	seatReservations   map[int]*seatReservation
 }
 
 // NewActor 构造单张牌桌的 actor；调用 Bootstrap 后才可通过 Run 开始处理请求。
@@ -107,6 +108,7 @@ func NewActor(deps Deps, table *entity.Table, bus eventbus.Bus, callbacks Callba
 		pendingSettlements: make(map[string]*pendingSettlement),
 		lastSeenSeq:        make(map[int64]int64),
 		finalViews:         make(map[int64]*value.TableView),
+		seatReservations:   make(map[int]*seatReservation),
 	}
 }
 
@@ -115,7 +117,7 @@ func (a *Actor) Bootstrap(ctx context.Context, hostUserId int64, botCount int) (
 	if hostUserId <= 0 || hostUserId >= constant.BotUserIDBase {
 		return nil, status_code.PermissionDenied.ToError("invalid host user")
 	}
-	if botCount < 0 || botCount > constant.MaxSystemBots {
+	if botCount < 0 || botCount >= constant.SeatCount {
 		return nil, status_code.ParamInvalid.ToError("invalid bot count")
 	}
 	if botCount > 0 && !a.table.Config.EnableBots {
@@ -158,10 +160,24 @@ func (a *Actor) Bootstrap(ctx context.Context, hostUserId int64, botCount int) (
 		}
 		seat := int(botId)
 		botUserId := botprofile.BotUserId(botId)
+		stintId := a.deps.NewStintId()
+		botStint := &entity.Stint{
+			Id:        stintId,
+			TableId:   a.table.Id,
+			UserId:    botUserId,
+			SeatIndex: seat,
+			StartTime: now,
+			Base:      entity.Base{CreateTime: now, ModifyTime: now},
+		}
+		if err := a.deps.CreateStint(ctx, txn.StintCreateParam{Stint: botStint}); err != nil {
+			a.Abort(ctx)
+			return nil, err
+		}
 		a.table.Seats[seat] = &entity.Seat{
 			UserId:       botUserId,
 			IsBot:        true,
 			Status:       constant.SeatStatusActive,
+			StintId:      stintId,
 			LastActiveAt: now,
 		}
 		a.Emit(constant.EventKindPlayerSeated, &value.PlayerSeatedEvent{
@@ -186,6 +202,7 @@ func (a *Actor) Abort(ctx context.Context) {
 	if err := a.closeOpenStints(closeCtx, now); err != nil {
 		log.CtxErrorFmt(ctx, "abort table %s stints: %v", a.table.Id, err)
 	}
+	a.seatReservations = make(map[int]*seatReservation)
 	a.closed = true
 }
 
@@ -463,9 +480,13 @@ func (a *Actor) dispatch(ctx context.Context, command value.Command, now int64) 
 	case *value.EndTableCommand:
 		return a.handleEndTable(ctx, command.UserId, now)
 	case *value.AddBotCommand:
-		return a.handleAddBot(command.UserId, payload, now)
+		return a.handleAddBot(ctx, command.UserId, payload, now)
 	case *value.RemoveBotCommand:
 		return a.handleRemoveBot(ctx, command.UserId, payload, now)
+	case *value.ReserveBotCommand:
+		return a.handleReserveBotSeat(ctx, command.UserId, payload, now)
+	case *value.FillBotsCommand:
+		return a.handleFillBots(ctx, command.UserId, now)
 	case *value.ClaimCommand:
 		return a.handleClaim(command.UserId, payload, now)
 	case *value.PassCommand:

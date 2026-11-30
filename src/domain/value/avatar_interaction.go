@@ -17,6 +17,7 @@ type AvatarInteractionEvent struct {
 	TargetUserId    int64
 	SourceNickname  string
 	TargetNickname  string
+	SeatIndex       int
 	OccurredAtMS    int64
 	Text            string
 }

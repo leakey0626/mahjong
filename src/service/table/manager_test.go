@@ -2,6 +2,7 @@ package table
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -112,6 +113,9 @@ func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 	env := newTestEnv(t)
 	manager := startManager(t, env, 2)
 
+	_, err := manager.Create(context.Background(), 100, value.CreateTableOptions{BotCount: constant.SeatCount})
+	requireCode(t, err, status_code.ParamInvalid)
+
 	firstView := createTable(t, manager, 100, 3)
 	if firstView.TableId == "" {
 		t.Fatalf("expected table id")
@@ -133,7 +137,7 @@ func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 	createCancel()
 	requireCode(t, createErr, status_code.TooManyRequests)
 
-	_, err := submitManager(t, manager, 200, firstView.TableId, 1, &value.LeaveSeatCommand{})
+	_, err = submitManager(t, manager, 200, firstView.TableId, 1, &value.LeaveSeatCommand{})
 	requireCode(t, err, status_code.SeatNotFound)
 	_, err = submitManager(t, manager, 100, secondView.TableId, 1, &value.LeaveSeatCommand{})
 	requireCode(t, err, status_code.SeatNotFound)
@@ -160,15 +164,15 @@ func TestManagerRoutesClosesAndTombstones(t *testing.T) {
 	}
 
 	ended := env.persist.endedParams()
-	if len(ended) != 1 || len(ended[0].StintIds) != 1 {
-		t.Fatalf("expected one table close with one stint, got %+v", ended)
+	if len(ended) != 1 || len(ended[0].StintIds) != 4 {
+		t.Fatalf("expected one table close with four stints, got %+v", ended)
 	}
 	created := env.persist.createdParams()
-	if len(created) != 2 {
-		t.Fatalf("expected two host stints, got %d", len(created))
+	if len(created) != 8 {
+		t.Fatalf("expected eight host and bot stints, got %d", len(created))
 	}
-	if ended[0].StintIds[0] != created[0].Stint.Id {
-		t.Fatalf("unexpected closed stint %+v", ended[0].StintIds[0])
+	if !slices.Contains(ended[0].StintIds, created[0].Stint.Id) {
+		t.Fatalf("closed stints %+v do not include host stint %s", ended[0].StintIds, created[0].Stint.Id)
 	}
 
 	final := viewManager(t, manager, 100, firstView.TableId)
@@ -328,14 +332,14 @@ func TestManagerBotHandAndDisconnectClosesTable(t *testing.T) {
 	}
 
 	hostStints := env.persist.createdParams()
-	if len(hostStints) != 1 {
-		t.Fatalf("expected one host stint, got %d", len(hostStints))
+	if len(hostStints) != 4 {
+		t.Fatalf("expected host and three bot stints, got %d", len(hostStints))
 	}
 	if settled := env.persist.settledParams(); len(settled) != 0 {
 		t.Fatalf("stub rules must not persist settlements, got %+v", settled)
 	}
 	ended := env.persist.endedParams()
-	if len(ended) != 1 || len(ended[0].StintIds) != 1 || ended[0].StintIds[0] != hostStints[0].Stint.Id {
+	if len(ended) != 1 || len(ended[0].StintIds) != 4 || !slices.Contains(ended[0].StintIds, hostStints[0].Stint.Id) {
 		t.Fatalf("unexpected table close %+v", ended)
 	}
 }

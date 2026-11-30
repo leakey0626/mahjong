@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"mahjong/src/domain/entity"
+	dal "mahjong/src/manager/dal"
+	"mahjong/src/manager/dal/botprofile"
 	"mahjong/src/manager/dal/repo/stint"
+	"mahjong/src/manager/dal/repo/user"
 	"mahjong/src/manager/dal/txn"
 )
 
@@ -27,6 +30,18 @@ CREATE TABLE IF NOT EXISTS stints (
     version BIGINT UNSIGNED NOT NULL DEFAULT 0,
     create_time BIGINT UNSIGNED NOT NULL DEFAULT 0,
     modify_time BIGINT UNSIGNED NOT NULL DEFAULT 0
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+
+CREATE TABLE IF NOT EXISTS users (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    nickname VARCHAR(64) NOT NULL,
+    avatar VARCHAR(255) NOT NULL DEFAULT '',
+    password_hash VARCHAR(255) NOT NULL,
+    version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+    create_time BIGINT UNSIGNED NOT NULL,
+    modify_time BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_users_nickname (nickname)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE IF NOT EXISTS player_resources (
@@ -118,14 +133,17 @@ func TestTxnSettleHandIntegration(t *testing.T) {
 	loser := winner + 1
 	tableId := fmt.Sprintf("it-table-%d", stamp)
 	handId := fmt.Sprintf("it-hand-%d", stamp)
+	botHandId := handId + "-bot"
 	now := time.Now().Unix()
 	winnerStint := fmt.Sprintf("it-stint-%d-0", stamp)
 	loserStint := fmt.Sprintf("it-stint-%d-1", stamp)
+	botStint := fmt.Sprintf("it-stint-%d-bot", stamp)
+	botUser := int64(1_000_000_000_001)
 
 	t.Cleanup(func() {
-		db.ExecContext(context.Background(), "DELETE FROM hand_settlements WHERE hand_id = ?", handId)
-		db.ExecContext(context.Background(), "DELETE FROM stints WHERE id IN (?, ?)", winnerStint, loserStint)
-		db.ExecContext(context.Background(), "DELETE FROM player_resources WHERE user_id IN (?, ?)", winner, loser)
+		db.ExecContext(context.Background(), "DELETE FROM hand_settlements WHERE hand_id IN (?, ?)", handId, botHandId)
+		db.ExecContext(context.Background(), "DELETE FROM stints WHERE id IN (?, ?, ?)", winnerStint, loserStint, botStint)
+		db.ExecContext(context.Background(), "DELETE FROM player_resources WHERE user_id IN (?, ?, ?)", winner, loser, botUser)
 	})
 
 	for seat, item := range []struct {
@@ -178,14 +196,31 @@ func TestTxnSettleHandIntegration(t *testing.T) {
 		t.Fatalf("expected 2 settlement rows, got %d", count)
 	}
 
+	if err := svc.CreateStint(ctx, txn.StintCreateParam{Stint: &entity.Stint{
+		Id:        botStint,
+		TableId:   tableId,
+		UserId:    botUser,
+		SeatIndex: 2,
+		StartTime: now,
+		Base:      entity.Base{CreateTime: now, ModifyTime: now},
+	}}); err != nil {
+		t.Fatalf("create bot stint: %v", err)
+	}
 	bot := txn.HandSettleParam{
-		HandId:  handId,
+		HandId:  botHandId,
 		TableId: tableId,
 		Now:     now,
-		Entries: []txn.HandSettleEntry{{StintId: winnerStint, UserId: 1_000_000_000_001, SeatIndex: 0, DeltaCoins: 5}},
+		Entries: []txn.HandSettleEntry{{StintId: botStint, UserId: botUser, SeatIndex: 2, DeltaCoins: 5}},
 	}
-	if _, err := svc.SettleHand(ctx, bot); err == nil {
-		t.Fatalf("bot settlement must be rejected")
+	botBalances, err := svc.SettleHand(ctx, bot)
+	if err != nil {
+		t.Fatalf("bot settlement: %v", err)
+	}
+	if botBalances[botUser] != 5 {
+		t.Fatalf("bot balance = %d, want 5", botBalances[botUser])
+	}
+	if exit := stintExit(t, db, botStint); exit != 5 {
+		t.Fatalf("bot stint exit = %d, want 5", exit)
 	}
 
 	if err := svc.CloseStint(ctx, txn.StintCloseParam{StintId: winnerStint, Now: now + 1}); err != nil {
@@ -218,6 +253,64 @@ func stintEnd(t *testing.T, db *sql.DB, stintId string) int64 {
 		t.Fatalf("read stint end: %v", err)
 	}
 	return end
+}
+
+func TestStoreLeaderboardIntegration(t *testing.T) {
+	db := openIntegrationDB(t)
+	store := &Store{db: db, users: user.NewSQLRepo(db), profiles: botprofile.New()}
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	botUser := botprofile.BotUserId(botprofile.BotIDBenben)
+	now := time.Now().Unix()
+	tableId := fmt.Sprintf("it-leaderboard-table-%d", stamp)
+	handId := fmt.Sprintf("it-leaderboard-hand-%d", stamp)
+	stintId := fmt.Sprintf("it-leaderboard-stint-%d", stamp)
+	const score = int64(4_000_000_000)
+
+	if _, err := db.ExecContext(ctx, "DELETE FROM player_resources WHERE user_id = ?", botUser); err != nil {
+		t.Fatalf("reset bot resources: %v", err)
+	}
+	t.Cleanup(func() {
+		db.ExecContext(context.Background(), "DELETE FROM hand_settlements WHERE hand_id = ?", handId)
+		db.ExecContext(context.Background(), "DELETE FROM stints WHERE id = ?", stintId)
+		db.ExecContext(context.Background(), "DELETE FROM player_resources WHERE user_id = ?", botUser)
+	})
+	svc := newTxnService(db)
+	if err := svc.CreateStint(ctx, txn.StintCreateParam{Stint: &entity.Stint{
+		Id: stintId, TableId: tableId, UserId: botUser, SeatIndex: 3, StartTime: now,
+		Base: entity.Base{CreateTime: now, ModifyTime: now},
+	}}); err != nil {
+		t.Fatalf("create bot stint: %v", err)
+	}
+	if _, err := svc.SettleHand(ctx, txn.HandSettleParam{
+		HandId: handId, TableId: tableId, Now: now,
+		Entries: []txn.HandSettleEntry{{StintId: stintId, UserId: botUser, SeatIndex: 3, DeltaCoins: score}},
+	}); err != nil {
+		t.Fatalf("settle bot hand: %v", err)
+	}
+
+	entries, err := store.Top(ctx, 100)
+	if err != nil {
+		t.Fatalf("read leaderboard: %v", err)
+	}
+	var found *dal.LeaderboardEntry
+	for index, entry := range entries {
+		if entry.Rank != index+1 {
+			t.Fatalf("entry %d rank = %d", index, entry.Rank)
+		}
+		if index > 0 && entries[index-1].Score < entry.Score {
+			t.Fatalf("leaderboard is not sorted: %+v", entries)
+		}
+		if entry.Score <= 0 {
+			t.Fatalf("leaderboard includes a non-positive score: %+v", entry)
+		}
+		if entry.UserId == botUser {
+			found = entry
+		}
+	}
+	if found == nil || !found.IsBot || found.Score != score || found.Nickname != "犇犇" || found.Avatar != "cow-handshake" {
+		t.Fatalf("bot leaderboard entry = %+v", found)
+	}
 }
 
 func settlementCount(t *testing.T, db *sql.DB, handId string) int {

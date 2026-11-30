@@ -3,8 +3,28 @@ package converter
 import (
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
+	dal "mahjong/src/manager/dal"
 	"mahjong/src/protocol/httpapi"
 )
+
+// ToLeaderboardEntries 将排行榜条目转换为协议列表。
+func ToLeaderboardEntries(entries []*dal.LeaderboardEntry) []httpapi.LeaderboardEntryDTO {
+	result := make([]httpapi.LeaderboardEntryDTO, 0, len(entries))
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		result = append(result, httpapi.LeaderboardEntryDTO{
+			Rank:     entry.Rank,
+			UserId:   entry.UserId,
+			Nickname: entry.Nickname,
+			Avatar:   entry.Avatar,
+			IsBot:    entry.IsBot,
+			Score:    entry.Score,
+		})
+	}
+	return result
+}
 
 // ToTableSummaryList 将牌桌摘要列表转换为协议列表。
 func ToTableSummaryList(summaries []value.TableSummary) []httpapi.TableSummaryDTO {

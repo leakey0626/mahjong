@@ -95,7 +95,7 @@ func (m *Module) Init() error {
 		TableIdFloor: tableIdFloor,
 		LoadConfig:   settings.Load,
 		Rules:        rules,
-		BotDecider:   engine,
+		BotDecider:   newSystemBotDecider(engine),
 		HintDecider:  engine,
 		BotAdvanced:  true,
 		BotProfiles:  bundle.Profiles,
@@ -123,12 +123,13 @@ func (m *Module) Init() error {
 	})
 
 	httpHandler := handler.New(handler.Deps{
-		Sessions:   sessions,
-		Login:      loginService,
-		Tables:     manager,
-		Health:     bundle.Health,
-		SystemBots: bundle.Profiles.List,
-		TrustProxy: m.options.TrustProxy,
+		Sessions:    sessions,
+		Login:       loginService,
+		Tables:      manager,
+		Health:      bundle.Health,
+		SystemBots:  bundle.Profiles.List,
+		Leaderboard: bundle.Core.Leaderboard().Top,
+		TrustProxy:  m.options.TrustProxy,
 	})
 
 	m.bundle = bundle

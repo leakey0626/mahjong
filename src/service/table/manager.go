@@ -74,7 +74,7 @@ func (m *Manager) Create(ctx context.Context, userId int64, options value.Create
 	if userId <= 0 || userId >= constant.BotUserIDBase {
 		return nil, status_code.PermissionDenied.ToError("invalid user")
 	}
-	if options.BotCount < 0 || options.BotCount > constant.MaxSystemBots {
+	if options.BotCount < 0 || options.BotCount >= constant.SeatCount {
 		return nil, status_code.ParamInvalid.ToError("invalid bot count")
 	}
 
@@ -207,7 +207,8 @@ func (m *Manager) Submit(ctx context.Context, command value.Command) (value.Comm
 		return empty, status_code.PermissionDenied.ToError("invalid user")
 	}
 	join := isJoinSeat(command.Payload)
-	if join && command.TableId == "" {
+	reserve := isReserveBotSeat(command.Payload)
+	if (join || reserve) && command.TableId == "" {
 		return empty, status_code.ParamInvalid.ToError("join seat requires table id")
 	}
 
@@ -267,6 +268,36 @@ func (m *Manager) Submit(ctx context.Context, command value.Command) (value.Comm
 			if reply.err == nil && reply.result.Accepted {
 				current.Seated = true
 			} else if !current.Seated {
+				delete(m.userIndex, command.UserId)
+			}
+		})
+	}
+	if reserve {
+		if ref != nil {
+			if ref.Seated {
+				m.mu.Unlock()
+				return empty, status_code.AlreadyExists.ToError("already seated at table")
+			}
+			if ref.TableId != tableId {
+				m.mu.Unlock()
+				return empty, status_code.AlreadyExists.ToError("already at another table")
+			}
+			m.mu.Unlock()
+			command.TableId = tableId
+			return currentRoom.actor.Submit(ctx, command)
+		}
+		reserveToken := newId("reserve", now)
+		m.userIndex[command.UserId] = &seatRef{TableId: tableId, Token: reserveToken}
+		m.mu.Unlock()
+		command.TableId = tableId
+		return currentRoom.actor.submit(ctx, command, func(reply actorReply) {
+			if reply.err == nil && reply.result.Accepted {
+				return
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			current := m.userIndex[command.UserId]
+			if current != nil && current.Token == reserveToken && !current.Seated {
 				delete(m.userIndex, command.UserId)
 			}
 		})
@@ -518,6 +549,14 @@ func (m *Manager) sweepEndedLocked(now int64) {
 func isJoinSeat(payload value.CommandPayload) bool {
 	switch payload.(type) {
 	case *value.JoinSeatCommand:
+		return true
+	}
+	return false
+}
+
+func isReserveBotSeat(payload value.CommandPayload) bool {
+	switch payload.(type) {
+	case *value.ReserveBotCommand:
 		return true
 	}
 	return false

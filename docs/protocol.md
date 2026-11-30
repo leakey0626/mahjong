@@ -86,7 +86,7 @@
 | claim_kind | 1 碰、2 直杠、3 胡、4 过、5 暗杠、6 补杠 |
 | meld.kind | 1 碰、2 明杠、3 暗杠、4 补杠 |
 | 积分项 kind | 1 直杠、2 补杠、3 暗杠、4 点炮胡、5 自摸、6 查大叫、7 查花猪 |
-| 命令 kind | 1 入座、2 离座、3 准备、4 定缺、5 出牌、6 收桌、7 邀请机器人、8 请走机器人、9 鸣牌、10 过牌、11 掷骰、12 换三张、13 头像互动 |
+| 命令 kind | 1 入座、2 离座、3 准备、4 定缺、5 出牌、6 收桌、7 邀请机器人、8 请走机器人、9 鸣牌、10 过牌、11 掷骰、12 换三张、13 头像互动、14 观战预定机器人座位、15 随机填充机器人 |
 | 事件 kind | 1 桌创建、2 入座、3 待离开、4 离座、5 收桌、6 host 转移、7 准备、8 头像互动；20 开手、21 发牌（私有）、22 定缺、23 定缺结束、24 摸牌（私有）、25 出牌、26 回合开始、27 手牌结束、28 结算落库完成、29 鸣牌窗口开始、30 鸣牌结果、31 副露形成、32 胡牌、33 掷骰、34 确认换牌、35 完成换牌 |
 
 ## 5. 端点
@@ -153,7 +153,17 @@
 {"base_resp":{...},"bots":[{"bot_id":1,"user_id":1000000000001,"name":"团子","avatar":"golden-dog"}]}
 ```
 
-机器人账号不使用 `users` 表，`user_id = 1000000000000 + bot_id`。
+机器人账号不使用 `users` 表，`user_id = 1000000000000 + bot_id`。机器人入座时创建 `stints` 行，每手结算与真人一样写入 `hand_settlements` 并累加 `player_resources.coins`。
+
+### GET /leaderboard
+
+需鉴权。返回金币为正的前五名，真人与机器人一起按金币降序排名（同分按 `user_id` 升序）：
+
+```json
+{"base_resp":{...},"entries":[{"rank":1,"user_id":1000000000002,"nickname":"猫咪","avatar":"telescope-cat","is_bot":true,"score":120}]}
+```
+
+排行榜在每手结算落库后随查询实时变化。
 
 ### POST /commands
 
@@ -161,7 +171,7 @@
 
 ```json
 {
-  "table_id": "可选，仅 kind=1 必填",
+  "table_id": "可选，kind=1/14 必填",
   "seq": 3,
   "kind": 5,
   "seat_index": 2,
@@ -194,6 +204,9 @@
 | 10 | 过牌 | `hand_id`、`view_seq` | 响应鸣牌窗口时携带 `window_id`。自己回合放弃自摸和杠时留空，仍处于原出牌回合 |
 | 11 | 掷骰 | `hand_id`、`view_seq` | 使用 `prehand.hand_id`。只能由 `rolling_seat` 提交，骰点由服务端产生 |
 | 12 | 换三张 | `hand_id`、`view_seq`、`tiles` | 提交同花色的三张手牌。重复牌面按实际持有的张数校验 |
+| 13 | 头像互动 | `interaction_kind` | `target_user_id`（送蛋/花时必填） |
+| 14 | 观战预定机器人座位 | `table_id` | `bot_user_id` 或 `seat_index`。未入座的观战者可预定一只机器人，机器人本手结束后离场、本人自动入座；同一座位只有第一个预定成功，后续请求返回 `20005`（message `seat is reserved`） |
+| 15 | 随机填充机器人 | — | 在座且未待离开的真人可用，随机选择不重复的机器人填满所有空位 |
 
 自己回合的自摸/暗杠/补杠同样走 kind 9，`window_id` 留空。`claim_kind=4`（过）请使用 kind 10。
 
@@ -337,8 +350,8 @@
 
 ## 9. 结算与积分
 
-- **每手立即落库**：一手结束后，所有真人玩家的 `delta_coins`（可负）写入 `hand_settlements`，同时累加 `player_resources.coins` 与 `stints.exit_resources`。
-- **机器人不落库**：机器人分数只出现在本桌视图（`seats[].session_delta`、`hand.settlement`）中，不写 `hand_settlements`，也没有 `player_resources` 行。
+- **每手立即落库**：一手结束后，所有在座玩家（含机器人）的 `delta_coins`（可负）写入 `hand_settlements`，同时累加 `player_resources.coins` 与 `stints.exit_resources`。
+- **机器人复用用户表记账**：机器人入座时创建 `stints` 行，身份仍来自 `system_bots`，不写 `users`；其金币与真人一起通过 `GET /leaderboard` 排名。
 - 主键 `(hand_id, user_id)`，重复写入幂等，网络/DB 重试不会重复扣分。
 - 落库失败时：本手展示不受影响，但服务端每 5 秒重试，并在成功前**拒绝开新局**（`20010`，message `settlement is being persisted`）；收桌也会失败封闭（`99999`），绝不丢结算。
 - 事件 27 `HandEnded` 携带结算明细；DB 写入成功后追加事件 28 `HandSettled`（同一结算）。

@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
 	dal "mahjong/src/manager/dal"
 	"mahjong/src/manager/dal/botprofile"
+	dalinternal "mahjong/src/manager/dal/internal"
 	"mahjong/src/manager/dal/repo/handsettlement"
 	"mahjong/src/manager/dal/repo/player_resource"
 	"mahjong/src/manager/dal/repo/stint"
@@ -39,6 +41,7 @@ type Store struct {
 	stints      stint.Repo
 	settlements handsettlement.Repo
 	txns        txn.Service
+	profiles    *botprofile.Store
 
 	closeOnce sync.Once
 	closeErr  error
@@ -94,6 +97,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		stints:      stint.NewSQLRepo(db),
 		settlements: handsettlement.NewSQLRepo(db),
 		txns:        newTxnService(db),
+		profiles:    botprofile.New(),
 	}
 	if err := seedSystemBots(ctx, db, time.Now().Unix()); err != nil {
 		store.Close()
@@ -143,6 +147,11 @@ func (s *Store) Ledger() dal.LedgerReader {
 	return s
 }
 
+// Leaderboard 返回正分排行榜读取器。
+func (s *Store) Leaderboard() dal.LeaderboardReader {
+	return s
+}
+
 // Load 读取玩家金币与在座历史；没有资源记录时金币为 0。
 func (s *Store) Load(ctx context.Context, userId int64) (*dal.Ledger, value.Error) {
 	if userId <= 0 {
@@ -161,6 +170,65 @@ func (s *Store) Load(ctx context.Context, userId int64) (*dal.Ledger, value.Erro
 		return nil, err
 	}
 	return &dal.Ledger{Coins: coins, Stints: stints}, nil
+}
+
+// Top 返回金币为正且最高的若干玩家与机器人，机器人与真人一起排名。
+func (s *Store) Top(ctx context.Context, limit int) ([]*dal.LeaderboardEntry, value.Error) {
+	if limit <= 0 {
+		return nil, status_code.ParamInvalid.ToError("invalid leaderboard limit")
+	}
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT user_id, coins FROM player_resources WHERE coins > 0 ORDER BY coins DESC, user_id ASC LIMIT ?", limit)
+	if err != nil {
+		return nil, dalinternal.SQLInternal("list leaderboard", err)
+	}
+	defer rows.Close()
+
+	type leaderboardRow struct {
+		userId int64
+		coins  int64
+	}
+	scores := make([]leaderboardRow, 0, limit)
+	humanIds := make([]int64, 0, limit)
+	for rows.Next() {
+		var row leaderboardRow
+		if err := rows.Scan(&row.userId, &row.coins); err != nil {
+			return nil, dalinternal.SQLInternal("scan leaderboard", err)
+		}
+		scores = append(scores, row)
+		if s.profiles.ByUserId(row.userId) == nil {
+			humanIds = append(humanIds, row.userId)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, dalinternal.SQLInternal("iterate leaderboard", err)
+	}
+
+	users := map[int64]*entity.User{}
+	if len(humanIds) > 0 {
+		loaded, loadErr := s.users.MGetByIds(ctx, humanIds)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		users = loaded
+	}
+	entries := make([]*dal.LeaderboardEntry, 0, len(scores))
+	for _, row := range scores {
+		entry := &dal.LeaderboardEntry{UserId: row.userId, Score: row.coins}
+		if bot := s.profiles.ByUserId(row.userId); bot != nil {
+			entry.Nickname = bot.Name
+			entry.Avatar = bot.Avatar
+			entry.IsBot = true
+		} else if current := users[row.userId]; current != nil {
+			entry.Nickname = current.Nickname
+			entry.Avatar = current.Avatar
+		} else {
+			continue
+		}
+		entry.Rank = len(entries) + 1
+		entries = append(entries, entry)
+	}
+	return entries, nil
 }
 
 // Health 检查数据库连通性。
@@ -194,3 +262,4 @@ func (s *Store) Close() error {
 
 var _ dal.Backend = (*Store)(nil)
 var _ dal.LedgerReader = (*Store)(nil)
+var _ dal.LeaderboardReader = (*Store)(nil)

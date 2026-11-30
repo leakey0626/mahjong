@@ -2,7 +2,7 @@
 
 单进程多桌的四川麻将后端。支持四席准备、掷骰定庄和换三张，以及 108 张牌墙、定缺、摸打轮转、碰/杠/胡、一炮多响、抢杠、刮风下雨、番型结算、荒庄查大叫/查花猪、在座记账、系统机器人和真人打法提示。
 
-每手结束后真人的分数立即落库（可正可负），机器人分数只留在内存视图、不写任何系统账户。系统机器人（团子/猫咪/鹅）共用同一套策略：定缺、出牌、碰/杠/胡、自摸与主动杠全部由「精确向听表 + 启发式评分 + 中盘净分规划」的引擎决策，失败时由 Actor 机械兜底。
+每手结束后玩家与机器人的分数立即落库（可正可负），机器人复用 `stints`、`hand_settlements`、`player_resources` 表记账，身份仍来自 `system_bots`。大厅提供按已落库金币排序的正分排行榜，真人与机器人一起排名。系统机器人按身份选用三套参数之一，由「精确向听表 + 启发式评分 + 中盘净分规划」的引擎决策，失败时由 Actor 机械兜底。
 
 ## 架构
 
@@ -14,7 +14,7 @@
 - **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；房主离开时转移房主；最后一名真人离开自动收桌，进行中的手只结算已发生的得分。
 - **规则引擎**：`src/domain/rule` 的 `Sichuan` 无状态实现完整血战规则，生产由 `mod/server` 注入；`Stub` 保留作为测试默认。
 - **机器人**：`src/service/bot` 的 `Engine` 是无状态决策引擎（精确向听查表、启发式评分与中盘净分规划），Actor 通过 `Observe` 构造只含公开信息的 `Observation` 并异步调度；引擎失败/超时后走机械兜底（定缺选最少花色、出牌优先缺门/刚摸的牌，有胡先胡），不会卡住鸣牌窗口。详见下文「系统机器人」。
-- **打法提示**：真人是当前行动者时，Actor 复用同一个 `Engine` 在 250ms 预算内异步计算建议，只写进本人视图的 `hand.action_hint`，不发事件、不推进 `seq`。行动者、阶段、回合或鸣牌窗口一变即作废；超时、报错或校验不通过时不给建议。`Deps.HintDecider` 为 nil 时整个功能关闭。
+- **打法提示**：真人是当前行动者时，Actor 使用默认参数的 `Engine` 在 250ms 预算内异步计算建议，只写进本人视图的 `hand.action_hint`，不发事件、不推进 `seq`。行动者、阶段、回合或鸣牌窗口一变即作废；超时、报错或校验不通过时不给建议。`Deps.HintDecider` 为 nil 时整个功能关闭。
 
 ## 四川规则与计分
 
@@ -45,7 +45,7 @@
 
 ## 系统机器人
 
-系统固定三只机器人：团子、猫咪、鹅。三者不做风格区分，共用同一个 `Engine` 与同一份参数快照（`arena-v3`，即 arena 工作树 `PARAMETERS` 叠加 `ev-timed-guard` 的「中盘净分版」）；身份只影响昵称。
+系统名册有六只机器人，每桌最多坐三只。后端按身份选用基于 `arena-v3` 的固定参数。对外的机器人档案包含编号、用户 ID、昵称和头像。
 
 决策链路：
 
@@ -63,7 +63,7 @@
 - 实测决策 p99 ≤ 3.6ms（24 个独立 seed × 32 场 × 16 手），远低于 Actor 5.5 秒安全超时与 250ms 打法提示预算。向听表约 1.95M 项、15.6MB，由 `NewEngine` 预热。
 - 引擎报错、超时或返回非法动作时，Actor 仍按机械规则兜底（有胡先胡、定缺选最少花色、出牌优先缺门/刚摸的牌），不会卡住鸣牌窗口。
 
-验收与复测方法（对拍 C++ 参考实现 + 同 seed 强度复测）：
+`arena-v3` 默认参数的验收与复测方法（对拍 C++ 参考实现 + 同 seed 强度复测）：
 
 - 对拍：临时影子服务把 arena 的每个请求同时转给 arena 的 C++ 参考实现和 Go `Engine`，按语义比较（换三张比排序后的牌集、定缺比花色、回合/鸣牌比 kind+牌，过牌忽略牌）。默认 profile 2,000 场 × 16 手共 502,922 个决策全部一致；打开 `exchange_route/rollout/receiver` 的实验 profile 200 场 × 16 手共 50,609 个决策全部一致；两侧 0 错误、0 兜底、0 超时。
 - 强度：同 24 个独立 seed（`mahjong-v2-holdout-0..23`，32 场 × 16 手）配对评测，Go 与 C++ 每手净分差 0.0000（95% CI [0, 0]）；Go 对内置对照平均 **+1.34/手**（95% CI +0.84~+1.84），胜率 66.9%，无 fallback/timeout，决策 p99 ≤ 3.6ms。
@@ -154,12 +154,13 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 | POST | `/tables` | `{bot_count 0..3}`，开桌并让本人坐 0 号位 |
 | GET | `/tables` | 大厅房间列表，包含入座状态及在座玩家的昵称与头像 |
 | GET | `/system-bots` | 系统机器人档案列表 |
+| GET | `/leaderboard` | 金币为正的前五名玩家与机器人 |
 | POST | `/commands` | 牌桌命令，见下 |
 | GET | `/view?tableId=&sinceSeq=&snapshot=&spectatorSeat=` | 当前/指定牌桌视图与增量事件 |
 | GET | `/ledger` | 本人金币与 stint 记录 |
 | GET | `/settlements?limit=` | 本人最近结算历史（默认 20、上限 100） |
 
-命令通用字段为 `table_id`、`seq`、`kind`。`kind=3` 表示当前座位准备，`kind=11` 由轮到的座位提交掷骰，`kind=12` 以 `tiles` 提交三张同花色手牌。碰、杠、胡用 `kind=9`，过用 `kind=10`。在自己摸牌后跳过自摸或杠时，`window_id` 留空。完整字段和视图见 [HTTP 协议](docs/protocol.md)。
+命令通用字段为 `table_id`、`seq`、`kind`。`kind=3` 表示当前座位准备，`kind=11` 由轮到的座位提交掷骰，`kind=12` 以 `tiles` 提交三张同花色手牌，`kind=14` 让观战者预定一只机器人座位并在本手结束后自动入座，`kind=15` 用随机不重复的机器人填满所有空位。碰、杠、胡用 `kind=9`，过用 `kind=10`。在自己摸牌后跳过自摸或杠时，`window_id` 留空。完整字段和视图见 [HTTP 协议](docs/protocol.md)。
 
 `suit`：1 万、2 条、3 筒；`rank`：1–9。`claim_kind`：1 碰、2 直杠、3 胡、5 暗杠、6 补杠。自己回合的自摸/暗杠/补杠也走 kind 9，`window_id` 留空。`view_seq` 在出牌、鸣牌、过牌时校验；鸣牌/过牌还要求 `window_id` 与当前窗口一致。视图返回 `next_command_seq`，客户端应使用该值作为下一条命令的 `seq`。
 
@@ -171,7 +172,7 @@ go run -buildvcs=false . -addr :8080 -invite-code dev
 
 - `users`、`player_resources`、`stints`、`hand_settlements`、`system_bots` 五张表，全部 InnoDB/utf8mb4；时间与 ID 为 `BIGINT UNSIGNED`，可负分数用有符号 `BIGINT`，无 JSON/TINYINT 列。
 - 房间、座位、手牌、事件只存在于内存；服务重启后牌桌消失。
-- 每手结束后真人结算立即落库：`hand_settlements` 以 `(hand_id,user_id)` 为主键幂等写入 `delta_coins`（可负），同事务累加 `player_resources.coins` 与 `stints.exit_resources`。机器人不写结算行、不建资源行。
+- 每手结束后玩家与机器人结算立即落库：`hand_settlements` 以 `(hand_id,user_id)` 为主键幂等写入 `delta_coins`（可负），同事务累加 `player_resources.coins` 与 `stints.exit_resources`。机器人入座时同样创建 stint，机器人昵称与头像仍取自 `system_bots`，不写 `users`。
 - 落库失败时每 5 秒重试，成功前禁止开新局；收桌在结算未落库时失败封闭，不会丢账。
 - stint 的 `entry` 恒为 0；`exit_resources` 是每手累加的净分，`end_time` 只在离座/收桌/启动对账时关闭。
 - 启动时把所有 `end_time=0` 的 stint 仅关闭 `end_time`，不触碰金币与 `exit_resources`。

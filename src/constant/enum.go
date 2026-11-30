@@ -88,7 +88,11 @@ const (
 	CommandKindExchange  CommandKind = 12
 )
 
-const CommandKindAvatarInteraction CommandKind = 13
+const (
+	CommandKindAvatarInteraction CommandKind = 13
+	CommandKindReserveBot        CommandKind = 14
+	CommandKindFillBots          CommandKind = 15
+)
 
 // EventKind 是牌桌事件类型。
 type EventKind int64

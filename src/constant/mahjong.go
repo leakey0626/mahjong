@@ -8,7 +8,6 @@ const (
 	SuitCount     = 3
 	RankMin       = 1
 	RankMax       = 9
-	MaxSystemBots = 3
 
 	BotUserIDBase int64 = 1_000_000_000_000
 )

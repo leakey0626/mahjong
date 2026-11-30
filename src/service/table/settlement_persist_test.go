@@ -73,7 +73,7 @@ func humanBotSettlement(handId string, hostUserId int64) *value.Settlement {
 	}
 }
 
-func TestActorSettlementPersistFiltersBots(t *testing.T) {
+func TestActorSettlementPersistsBots(t *testing.T) {
 	env := newTestEnv(t)
 	actor, _ := env.newActor(100, 2)
 	now := env.clock.Load()
@@ -93,12 +93,27 @@ func TestActorSettlementPersistFiltersBots(t *testing.T) {
 	if settled[0].HandId != "hand-settle-1" || settled[0].TableId != actor.table.Id {
 		t.Fatalf("unexpected settlement meta %+v", settled[0])
 	}
-	if len(settled[0].Entries) != 1 {
-		t.Fatalf("bots must not be persisted, got %+v", settled[0].Entries)
+	if len(settled[0].Entries) != 3 {
+		t.Fatalf("bots must be persisted with humans, got %+v", settled[0].Entries)
 	}
-	hostStint := env.persist.createdParams()[0].Stint
+	created := env.persist.createdParams()
+	expected := []struct {
+		userId int64
+		delta  int64
+		stint  string
+	}{
+		{userId: 100, delta: -40, stint: created[0].Stint.Id},
+		{userId: botprofile.BotUserId(1), delta: -10, stint: created[1].Stint.Id},
+		{userId: botprofile.BotUserId(2), delta: 50, stint: created[2].Stint.Id},
+	}
+	for index, want := range expected {
+		entry := settled[0].Entries[index]
+		if entry.UserId != want.userId || entry.StintId != want.stint || entry.DeltaCoins != want.delta {
+			t.Fatalf("unexpected settlement entry %d: %+v", index, entry)
+		}
+	}
 	entry := settled[0].Entries[0]
-	if entry.UserId != 100 || entry.StintId != hostStint.Id || entry.DeltaCoins != -40 {
+	if entry.UserId != 100 || entry.StintId != created[0].Stint.Id || entry.DeltaCoins != -40 {
 		t.Fatalf("unexpected host settlement entry %+v", entry)
 	}
 
@@ -201,7 +216,7 @@ func TestActorCloseTableFailsClosedOnPendingSettlement(t *testing.T) {
 	}
 }
 
-func TestActorSettlementSkipsBotOnlyHand(t *testing.T) {
+func TestActorSettlementPersistsBotOnlyHand(t *testing.T) {
 	env := newTestEnv(t)
 	actor, _ := env.newActor(100, 3)
 	now := env.clock.Load()
@@ -221,8 +236,15 @@ func TestActorSettlementSkipsBotOnlyHand(t *testing.T) {
 	})
 	actor.captureSettlement(context.Background(), now)
 
-	if len(env.persist.attemptParams()) != 0 {
-		t.Fatalf("bot-only hand must not touch the database, got %+v", env.persist.attemptParams())
+	settled := env.persist.settledParams()
+	if len(settled) != 1 || len(settled[0].Entries) != 2 {
+		t.Fatalf("bot-only hand must be persisted, got %+v", settled)
+	}
+	created := env.persist.createdParams()
+	for index, entry := range settled[0].Entries {
+		if entry.UserId != botprofile.BotUserId(int64(index+1)) || entry.StintId != created[index+1].Stint.Id {
+			t.Fatalf("unexpected bot settlement entry %d: %+v", index, entry)
+		}
 	}
 	if actor.hasPendingSettlement() {
 		t.Fatalf("bot-only hand must not leave pending settlement")

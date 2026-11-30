@@ -173,6 +173,7 @@ func (a *Actor) afterMutation(ctx context.Context, now int64) {
 	if !a.handActive() {
 		a.botPending = make(map[string]struct{})
 		a.releasePendingLeaves(ctx, now)
+		a.fulfillSeatReservations(ctx, now)
 	}
 	if a.closed || a.table.Closing {
 		return

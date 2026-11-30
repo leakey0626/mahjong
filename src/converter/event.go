@@ -21,7 +21,7 @@ func toEventPayload(payload value.EventPayload) any {
 		return httpapi.AvatarInteractionPayload{
 			InteractionKind: current.InteractionKind, SourceUserId: current.SourceUserId, TargetUserId: current.TargetUserId,
 			SourceNickname: current.SourceNickname, TargetNickname: current.TargetNickname,
-			OccurredAtMS: current.OccurredAtMS, Text: current.Text,
+			SeatIndex: current.SeatIndex, OccurredAtMS: current.OccurredAtMS, Text: current.Text,
 		}
 	case *value.TableCreatedEvent:
 		return httpapi.TableCreatedPayload{HostSeat: current.HostSeat, HostUserId: current.HostUserId}

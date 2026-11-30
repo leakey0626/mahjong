@@ -13,6 +13,8 @@ import (
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
 	"mahjong/src/kit/status_code"
+	dal "mahjong/src/manager/dal"
+	"mahjong/src/manager/dal/botprofile"
 	"mahjong/src/protocol/httpapi"
 	"mahjong/src/service/auth"
 	"mahjong/src/service/login"
@@ -710,24 +712,23 @@ func TestSettlementsEndpoint(t *testing.T) {
 }
 
 func TestSystemBotsEndpoint(t *testing.T) {
-	handler, store := newTestHandler(Deps{SystemBots: func() []*entity.SystemBot {
-		return []*entity.SystemBot{
-			{BotID: 1, Name: "团子", Avatar: "bot-1"},
-			{BotID: 2, Name: "猫咪", Avatar: "bot-2"},
-		}
-	}})
+	handler, store := newTestHandler(Deps{SystemBots: botprofile.New().List})
 	token := newToken(t, store, 7)
 	req := httptest.NewRequest(http.MethodGet, "/system-bots", nil)
 	req.Header.Set("X-Token", token)
 	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.SystemBots)), req)
 	requireBaseCode(t, env, status_code.Success)
 	resp := decodeResponse[httpapi.SystemBotsResponse](t, rec)
-	if len(resp.Bots) != 2 {
+	want := botprofile.Identities()
+	if len(resp.Bots) != len(want) {
 		t.Fatalf("bots = %+v", resp.Bots)
 	}
-	if resp.Bots[0].BotId != 1 || resp.Bots[0].UserId != constant.BotUserIDBase+1 ||
-		resp.Bots[0].Name != "团子" || resp.Bots[0].Avatar != "bot-1" {
-		t.Fatalf("bot = %+v", resp.Bots[0])
+	for index, profile := range want {
+		bot := resp.Bots[index]
+		if bot.BotId != profile.BotID || bot.UserId != constant.BotUserIDBase+profile.BotID ||
+			bot.Name != profile.Name || bot.Avatar != profile.Avatar {
+			t.Fatalf("bot %d = %+v, want %+v", index, bot, profile)
+		}
 	}
 }
 
@@ -818,6 +819,54 @@ func TestDecodeJSON(t *testing.T) {
 				t.Fatalf("err = %v, want code %d", err, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestLeaderboardEndpoint(t *testing.T) {
+	requestedLimit := 0
+	handler, store := newTestHandler(Deps{Leaderboard: func(_ context.Context, limit int) ([]*dal.LeaderboardEntry, value.Error) {
+		requestedLimit = limit
+		return []*dal.LeaderboardEntry{
+			{Rank: 1, UserId: botprofile.BotUserId(botprofile.BotIDCat), Nickname: "猫咪", Avatar: "telescope-cat", IsBot: true, Score: 120},
+			{Rank: 2, UserId: 7, Nickname: "alice", Avatar: "avatar-7", Score: 80},
+		}, nil
+	}})
+	token := newToken(t, store, 7)
+	req := httptest.NewRequest(http.MethodGet, "/leaderboard", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Leaderboard)), req)
+	if rec.Code != http.StatusOK || env.BaseResp == nil || env.BaseResp.Code != int64(status_code.Success) {
+		t.Fatalf("unexpected leaderboard response %d %+v", rec.Code, env.BaseResp)
+	}
+	if requestedLimit != leaderboardLimit {
+		t.Fatalf("leaderboard limit = %d, want %d", requestedLimit, leaderboardLimit)
+	}
+	resp := decodeResponse[httpapi.LeaderboardResponse](t, rec)
+	if len(resp.Entries) != 2 {
+		t.Fatalf("expected 2 leaderboard entries, got %+v", resp.Entries)
+	}
+	first := resp.Entries[0]
+	if first.Rank != 1 || first.UserId != botprofile.BotUserId(botprofile.BotIDCat) ||
+		first.Nickname != "猫咪" || first.Avatar != "telescope-cat" || !first.IsBot || first.Score != 120 {
+		t.Fatalf("unexpected first entry %+v", first)
+	}
+	if second := resp.Entries[1]; second.Rank != 2 || second.UserId != 7 || second.Nickname != "alice" || second.IsBot || second.Score != 80 {
+		t.Fatalf("unexpected second entry %+v", second)
+	}
+}
+
+func TestLeaderboardEndpointRequiresService(t *testing.T) {
+	handler, store := newTestHandler(Deps{})
+	token := newToken(t, store, 7)
+	req := httptest.NewRequest(http.MethodGet, "/leaderboard", nil)
+	rec, env := serve(t, handler.Auth(http.HandlerFunc(handler.Leaderboard)), req)
+	if env.BaseResp == nil || env.BaseResp.Code != int64(status_code.Unauthorized) {
+		t.Fatalf("unexpected authorized request envelope %+v", env.BaseResp)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec, env = serve(t, handler.Auth(http.HandlerFunc(handler.Leaderboard)), req)
+	if rec.Code != http.StatusInternalServerError || env.BaseResp == nil || env.BaseResp.Code != int64(status_code.InternalError) {
+		t.Fatalf("unexpected unconfigured service response %d %+v", rec.Code, env.BaseResp)
 	}
 }
 

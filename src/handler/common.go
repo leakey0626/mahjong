@@ -17,6 +17,7 @@ import (
 	"mahjong/src/kit/log"
 	"mahjong/src/kit/ratelimit"
 	"mahjong/src/kit/status_code"
+	dal "mahjong/src/manager/dal"
 	"mahjong/src/protocol/httpapi"
 	"mahjong/src/service/auth"
 	"mahjong/src/service/login"
@@ -39,6 +40,7 @@ type Deps struct {
 	Tables            table.Service
 	Health            func(ctx context.Context) error
 	SystemBots        func() []*entity.SystemBot
+	Leaderboard       func(ctx context.Context, limit int) ([]*dal.LeaderboardEntry, value.Error)
 	TrustProxy        bool
 	LoginIPLimit      int
 	LoginAccountLimit int
@@ -59,6 +61,7 @@ type Handler struct {
 	tables              table.Service
 	health              func(ctx context.Context) error
 	systemBots          func() []*entity.SystemBot
+	leaderboard         func(ctx context.Context, limit int) ([]*dal.LeaderboardEntry, value.Error)
 	trustProxy          bool
 	loginIPLimiter      *ratelimit.Limiter
 	loginAccountLimiter *ratelimit.Limiter
@@ -77,6 +80,7 @@ func New(deps Deps) *Handler {
 		tables:              deps.Tables,
 		health:              deps.Health,
 		systemBots:          systemBots,
+		leaderboard:         deps.Leaderboard,
 		trustProxy:          deps.TrustProxy,
 		loginIPLimiter:      ratelimit.New(limitWindow, positiveOr(deps.LoginIPLimit, defaultLoginIPLimit)),
 		loginAccountLimiter: ratelimit.New(limitWindow, positiveOr(deps.LoginAccountLimit, defaultLoginAccountLimit)),

@@ -66,6 +66,19 @@ func ToCommandPayload(request httpapi.CommandRequest) (value.CommandPayload, val
 			return nil, status_code.ParamInvalid.ToError("bot_user_id or seat_index is required")
 		}
 		return &value.RemoveBotCommand{SeatIndex: *request.SeatIndex}, nil
+	case constant.CommandKindReserveBot:
+		if request.BotUserId != nil {
+			if *request.BotUserId <= 0 {
+				return nil, status_code.ParamInvalid.ToError("invalid bot user id")
+			}
+			return &value.ReserveBotCommand{BotUserId: *request.BotUserId}, nil
+		}
+		if request.SeatIndex == nil {
+			return nil, status_code.ParamInvalid.ToError("bot_user_id or seat_index is required")
+		}
+		return &value.ReserveBotCommand{SeatIndex: *request.SeatIndex}, nil
+	case constant.CommandKindFillBots:
+		return &value.FillBotsCommand{}, nil
 	case constant.CommandKindClaim:
 		if request.Tile == nil {
 			return nil, status_code.ParamInvalid.ToError("tile is required")

@@ -58,7 +58,7 @@ func (a *Actor) captureSettlement(ctx context.Context, now int64) {
 func (a *Actor) settlementParam(settlement *value.Settlement, now int64) (txn.HandSettleParam, bool) {
 	entries := make([]txn.HandSettleEntry, 0, len(settlement.Entries))
 	for _, entry := range settlement.Entries {
-		if entry.IsBot || entry.UserId <= 0 || entry.UserId >= constant.BotUserIDBase {
+		if entry.UserId <= 0 {
 			continue
 		}
 		seatIndex := entry.SeatIndex

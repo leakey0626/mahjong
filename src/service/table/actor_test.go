@@ -43,11 +43,17 @@ func TestActorBootstrapSequenceAndReplay(t *testing.T) {
 	}
 
 	created := env.persist.createdParams()
-	if len(created) != 1 {
-		t.Fatalf("expected 1 host stint, got %d", len(created))
+	if len(created) != 3 {
+		t.Fatalf("expected host and two bot stints, got %d", len(created))
 	}
 	if created[0].Stint.UserId != 100 || created[0].Stint.SeatIndex != 0 || created[0].Stint.Entry != 0 {
 		t.Fatalf("unexpected host stint %+v", created[0].Stint)
+	}
+	if created[1].Stint.UserId != botprofile.BotUserId(1) || created[1].Stint.SeatIndex != 1 {
+		t.Fatalf("unexpected first bot stint %+v", created[1].Stint)
+	}
+	if created[2].Stint.UserId != botprofile.BotUserId(2) || created[2].Stint.SeatIndex != 2 {
+		t.Fatalf("unexpected second bot stint %+v", created[2].Stint)
 	}
 
 	startActor(t, actor)
@@ -63,8 +69,12 @@ func TestActorBootstrapSequenceAndReplay(t *testing.T) {
 	if addResult.View.Seats[3].IsBot == false {
 		t.Fatalf("expected bot at seat 3, got %+v", addResult.View.Seats[3])
 	}
-	if len(env.persist.createdParams()) != 1 {
-		t.Fatalf("bots must not create stints")
+	created = env.persist.createdParams()
+	if len(created) != 4 {
+		t.Fatalf("expected the added bot to create a stint, got %d", len(created))
+	}
+	if created[3].Stint.UserId != botprofile.BotUserId(3) || created[3].Stint.SeatIndex != 3 {
+		t.Fatalf("unexpected added bot stint %+v", created[3].Stint)
 	}
 
 	_, err = submitActor(t, actor, 100, 1, &value.EndTableCommand{})
@@ -159,10 +169,11 @@ func TestActorSeatReleaseResetsSequence(t *testing.T) {
 	requireCode(t, err, status_code.PermissionDenied)
 
 	created := env.persist.createdParams()
-	if len(created) != 3 {
-		t.Fatalf("expected host, joiner and rejoined host stints, got %d", len(created))
+	if len(created) != 4 {
+		t.Fatalf("expected host, bot, joiner and rejoined host stints, got %d", len(created))
 	}
-	if created[0].Stint.UserId != 100 || created[1].Stint.UserId != 200 || created[2].Stint.UserId != 100 {
+	if created[0].Stint.UserId != 100 || created[1].Stint.UserId != botprofile.BotUserId(1) ||
+		created[2].Stint.UserId != 200 || created[3].Stint.UserId != 100 {
 		t.Fatalf("unexpected stint owners %+v", created)
 	}
 	closed := env.persist.closedParams()
@@ -179,7 +190,7 @@ func TestActorSeatedPlayerManagesBotsByIdentity(t *testing.T) {
 	actor, _ := env.newActor(100, 1)
 	startActor(t, actor)
 
-	add := &value.AddBotCommand{BotId: 3}
+	add := &value.AddBotCommand{BotId: botprofile.BotIDBenben}
 	botUserId := botprofile.BotUserId(add.BotId)
 	remove := &value.RemoveBotCommand{BotUserId: botUserId, SeatIndex: 1}
 	_, err := submitActor(t, actor, 300, 1, add)

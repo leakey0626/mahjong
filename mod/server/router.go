@@ -21,5 +21,6 @@ func newRouter(h *handler.Handler) http.Handler {
 	mux.Handle("GET /ledger", h.Auth(http.HandlerFunc(h.Ledger)))
 	mux.Handle("GET /settlements", h.Auth(http.HandlerFunc(h.Settlements)))
 	mux.Handle("GET /system-bots", h.Auth(http.HandlerFunc(h.SystemBots)))
+	mux.Handle("GET /leaderboard", h.Auth(http.HandlerFunc(h.Leaderboard)))
 	return mux
 }

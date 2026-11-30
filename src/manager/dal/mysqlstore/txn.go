@@ -156,7 +156,7 @@ func validateHandSettle(param txn.HandSettleParam) value.Error {
 	users := make(map[int64]struct{}, len(param.Entries))
 	seats := make(map[int]struct{}, len(param.Entries))
 	for _, entry := range param.Entries {
-		if entry.UserId <= 0 || entry.UserId >= constant.BotUserIDBase {
+		if entry.UserId <= 0 {
 			return status_code.ParamInvalid.ToError("invalid hand settlement user")
 		}
 		if entry.SeatIndex < 0 || entry.SeatIndex >= constant.SeatCount {

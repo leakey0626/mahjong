@@ -26,12 +26,15 @@ func (a *Actor) handleJoinSeat(ctx context.Context, userId int64, payload *value
 		if index < 0 || index >= constant.SeatCount {
 			return status_code.SeatNotFound.ToError("invalid seat index")
 		}
+		if a.isReservedSeat(index) {
+			return status_code.SeatOccupied.ToError("seat is reserved")
+		}
 		if a.table.Seats[index].Occupied() {
 			return status_code.SeatOccupied.ToError("seat is occupied")
 		}
 		seatIndex = index
 	} else {
-		seatIndex = a.table.FirstEmptySeat()
+		seatIndex = a.firstJoinableSeat()
 		if seatIndex < 0 {
 			return status_code.SeatOccupied.ToError("table is full")
 		}
@@ -111,45 +114,25 @@ func (a *Actor) hasActiveHuman() bool {
 	return false
 }
 
-func (a *Actor) handleAddBot(userId int64, payload *value.AddBotCommand, now int64) Error {
+func (a *Actor) handleAddBot(ctx context.Context, userId int64, payload *value.AddBotCommand, now int64) Error {
 	if err := a.requireBotManager(userId); err != nil {
 		return err
 	}
 	if !a.table.Config.EnableBots {
 		return status_code.ActionNotAllowed.ToError("bots are disabled")
 	}
-	if payload == nil || payload.BotId < 1 || payload.BotId > constant.MaxSystemBots {
+	if payload == nil || a.deps.BotProfiles.ByBotId(payload.BotId) == nil {
 		return status_code.ParamInvalid.ToError("invalid bot id")
 	}
-	if a.deps.BotProfiles.ByBotId(payload.BotId) == nil {
-		return status_code.ParamInvalid.ToError("unknown bot id")
-	}
-	botUserId := botprofile.BotUserId(payload.BotId)
-	if a.table.SeatOf(botUserId) >= 0 {
+	if a.table.SeatOf(botprofile.BotUserId(payload.BotId)) >= 0 {
 		return status_code.AlreadyExists.ToError("bot already seated")
 	}
-	emptySeats := make([]int, 0, constant.SeatCount)
-	for seat, current := range a.table.Seats {
-		if !current.Occupied() {
-			emptySeats = append(emptySeats, seat)
-		}
-	}
+	emptySeats := a.joinableEmptySeats()
 	if len(emptySeats) == 0 {
 		return status_code.SeatOccupied.ToError("table is full")
 	}
 	seatIndex := emptySeats[rand.IntN(len(emptySeats))]
-	a.table.Seats[seatIndex] = &entity.Seat{
-		UserId:       botUserId,
-		IsBot:        true,
-		Status:       constant.SeatStatusActive,
-		LastActiveAt: now,
-	}
-	a.Emit(constant.EventKindPlayerSeated, &value.PlayerSeatedEvent{
-		SeatIndex: seatIndex,
-		UserId:    botUserId,
-		IsBot:     true,
-	})
-	return nil
+	return a.seatBot(ctx, seatIndex, payload.BotId, now)
 }
 
 func (a *Actor) handleRemoveBot(ctx context.Context, userId int64, payload *value.RemoveBotCommand, now int64) Error {
@@ -289,7 +272,7 @@ func (a *Actor) closeOpenStints(ctx context.Context, now int64) Error {
 	ids := make([]string, 0, constant.SeatCount)
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		current := a.table.Seats[seat]
-		if !current.Occupied() || current.IsBot || current.StintId == "" {
+		if !current.Occupied() || current.StintId == "" {
 			continue
 		}
 		ids = append(ids, current.StintId)
@@ -328,6 +311,7 @@ func (a *Actor) closeTable(ctx context.Context, now int64) Error {
 	if a.table.PreHandActive() {
 		a.table.PreHand = nil
 	}
+	a.seatReservations = make(map[int]*seatReservation)
 	a.table.Closing = false
 	a.closed = true
 	a.Emit(constant.EventKindTableEnded, &value.TableEndedEvent{})
