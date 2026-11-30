@@ -70,9 +70,9 @@ func main() {
 	testSeeds := flag.Int("test-seeds", 400, "held-out test seed count for validate")
 	iterations := flag.Int("iterations", 60, "random search iterations")
 	configPath := flag.String("config", "", "candidate config JSON overlay")
-	configBase := flag.String("config-base", "", "candidate base config: production|balanced_v9|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|human_like|default|<path>")
+	configBase := flag.String("config-base", "", "candidate base config: production|balanced_v10|balanced_v9|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|human_like|default|<path>")
 	out := flag.String("out", "bot-tune-report.json", "report output path")
-	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v9|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|balanced_v2|human_like|aggressive|defensive|high_fan|configured:<path>; h2h defaults to production vs production")
+	opponentsSpec := flag.String("opponents", "", "comma-separated seat specs: mechanical|efficiency|production|balanced_v10|balanced_v9|balanced_v8|balanced_v7|balanced_v6|balanced_v5|balanced_v4|balanced_v3|balanced_v2|human_like|aggressive|defensive|high_fan|configured:<path>; h2h defaults to production vs production")
 	opponentName := flag.String("opponent", "", "legacy alias for -opponents")
 	poolConfigPath := flag.String("pool-config", "", "legacy opponent config for -opponent configured")
 	seeds := flag.Int("seeds", 2000, "h2h/eval seed count")
@@ -406,6 +406,8 @@ func resolveCandidateBase(mode, baseName, overlayPath string) (bot.Config, error
 	switch baseName {
 	case "production":
 		base = arena.FrozenProductionConfig()
+	case "balanced_v10", "balanced-v10", "v10":
+		base = arena.FrozenBalancedV10Config()
 	case "balanced_v9", "balanced-v9", "v9":
 		base = arena.FrozenBalancedV9Config()
 	case "human_like", "human-like":
@@ -485,6 +487,8 @@ func resolveSeatSpec(part, legacyConfigPath string) (seatSpec, error) {
 		return engineSpec("efficiency", arena.FrozenEfficiencyConfig()), nil
 	case part == "production":
 		return engineSpec("production", arena.FrozenProductionConfig()), nil
+	case part == "balanced_v10", part == "balanced-v10", part == "v10":
+		return engineSpec("balanced_v10", arena.FrozenBalancedV10Config()), nil
 	case part == "balanced_v9", part == "balanced-v9", part == "v9":
 		return engineSpec("balanced_v9", arena.FrozenBalancedV9Config()), nil
 	case part == "human_like", part == "human-like":
@@ -583,6 +587,8 @@ func loadFullConfig(path string) (bot.Config, error) {
 	}
 	// Older reports omit false feature flags, so use the defaults of their version.
 	switch header.Version {
+	case "balanced-v10":
+		base = arena.FrozenBalancedV10Config()
 	case "balanced-v9":
 		base = arena.FrozenBalancedV9Config()
 	case "human-like":

@@ -53,7 +53,7 @@
 - 换三张和定缺沿用异步调度和超时兜底。`enable_smart_exchange` 枚举合法的同花色三张组合，按采样换回后的牌形和清缺成本打分。`enable_shape_dingque` 在庄家和闲家的手牌上比较向听、有效进张和清缺成本。
 - 出牌结合向听、有效进张、番值和点炮危险。`enable_correct_seven_pairs` 让龙七对的一根在向听中计为两对。`enable_pattern_targets` 根据牌面剩余张数和摸牌机会评估清一色、碰碰胡、七对等路线。`enable_live_wait_value` 分别估计活张胡牌及查大叫的价值。
 - `danger.sampling=informed` 根据对手已经清缺的证据、自己换出的牌和各席手牌数采样，包含已胡座位扣住的暗手牌。`danger.model=exact` 按所有可能胡牌的对手分别计入实际赔额。`danger.payout_scale` 用对手采样胡牌的番额放大危险（`1 + scale×log2(倍数)`），`danger.exact_wall_threshold` 在牌墙剩不超过该张数时改用精确赔额模型。
-- 鸣牌和自摸默认先判断胡牌。配置 `win_policy` 后（`balanced-v9` 默认关闭，可用 JSON overlay 开启）：立即胡的倍数不超过上限（点炮 `max_immediate_multiplier_ron`、自摸 `max_immediate_multiplier_self_draw`）、牌墙至少剩 `min_wall` 张，且同规则续行模拟显示升级路线净分明显更高时，机器人会放弃小胡。自摸按当下未胡的付款人数估值。墙太短、抢杠、续行超时或失败时一律直接胡。续行可额外枚举最多 `break_tenpai_candidates` 个拆听高番候选，`fan_aware_rollout` 让模拟中的自己保留高番路线，`min_upgrade_rate`、`use_lower_bound`、`min_edge` 控制保守门槛。
+- 鸣牌和自摸默认先判断胡牌。配置 `win_policy` 后（`balanced-v10` 默认开启保守策略；v9 及更早默认关闭，可用 JSON overlay 开启）：立即胡的倍数不超过上限（点炮 `max_immediate_multiplier_ron`、自摸 `max_immediate_multiplier_self_draw`）、牌墙至少剩 `min_wall` 张，且同规则续行模拟显示升级路线净分明显更高时，机器人会放弃小胡。自摸按当下未胡的付款人数估值。墙太短、抢杠、续行超时或失败时一律直接胡。续行可额外枚举最多 `break_tenpai_candidates` 个拆听高番候选，`fan_aware_rollout` 让模拟中的自己保留高番路线，`min_upgrade_rate`、`use_lower_bound`、`min_edge` 控制保守门槛。
 - 尾盘 rollout 用 `rule.Settle` 结算查大叫和查花猪。`endgame.action_ev` 可以在同批采样牌局上比较出牌、过牌、碰、直杠、暗杠和补杠，计入一炮多响、抢杠和杠后番。尾盘听牌比较按 `胡牌倍数 - endgame.danger_weight×危险度` 排序；权重为 0 时保持旧的高番优先顺序。决策失败时 Actor 优先执行合法胡牌，其余动作使用机械兜底。
 
 强度评测与调参（纯 CPU，无深度学习/GPU）：
@@ -61,7 +61,7 @@
 - `src/service/bot/arena` 默认用同一 seed 生成牌墙、庄家和换牌骰点，并轮转候选座位。`-opening legacy` 保留直接定缺的历史流程。`-replace-seats 0,1,2` 可固定替换三个座位，比较两组三机器人面对同一名高番对手时的战绩。报告含每手净分、各番数胡牌分布、5 番及以上赔付、放弃胡牌次数、下尾分位和决策延迟。
 - `-session-hands 16` 把每手对局串成一场固定 16 手的场次：每手用版本化种子混合重新洗牌，庄家按上一手首位胡牌者轮转，候选/基线共享同一庄家路径。报告新增场次累计分、平均名次、第一/前二占比、场次分位数，并按手聚合胜率、平均胡番和赔付率；`-session-hands` 要求同时给 `-replace-seats`，`-seeds` 表示场次数。
 - `high_fan_deal_in_loss` 统计每手每候选座因弃牌被胡 5 番及以上所付的分，含杠上炮。一炮多响按胡家分别计分。分组评测另有 `external_high_fan_deal_in_loss`，只统计付给未替换对手的部分。这两个指标均排除自摸和抢杠赔付，差值为负表示少赔。每个座位结果另含 `fan_sources`（各番型出现次数）和 `fan_source_fan`（各番型累计番值），汇总到报告后可区分平胡、七对、清一色、根等来源。
-- `production` 对应当前生产快照（`balanced-v9`）。`balanced_v9`、`balanced_v8`、`balanced_v7`、`balanced_v6`、`balanced_v5`、`balanced_v4`、`balanced_v3` 和 `balanced_v2` 可用于固定版本回放。可用独立的 `high_fan` 对手测试高番进攻，`human_like` 提供更接近真人的高番/小胡取舍风格，也可使用 `aggressive`、`defensive`、`efficiency`、`mechanical`、`configured:<path>` 或四座异构池。`-mode h2h` 的候选与对手默认都是 `production`；v9 切换后默认组合是 v9 打自己，做版本对比时必须显式传 `-config-base balanced_v8` 和/或 `-opponents`。
+- `production` 对应当前生产快照（`balanced-v10`）。`balanced_v10`、`balanced_v9`、`balanced_v8`、`balanced_v7`、`balanced_v6`、`balanced_v5`、`balanced_v4`、`balanced_v3` 和 `balanced_v2` 可用于固定版本回放。可用独立的 `high_fan` 对手测试高番进攻，`human_like` 提供更接近真人的高番/小胡取舍风格，也可使用 `aggressive`、`defensive`、`efficiency`、`mechanical`、`configured:<path>` 或四座异构池。`-mode h2h` 的候选与对手默认都是 `production`；v10 切换后的默认组合是 v10 打自己，做版本对比时必须显式传 `-config-base balanced_v9` 和/或 `-opponents`。
 - 评测方法（P0 加固）：
   - 每个基准配置的指纹由 golden 测试锁定。采纳新默认时一并更新 `DefaultConfig`、生产快照和指纹，保留历史快照。
   - 同牌同流：h2h 中候选与基线同 seed、同 `HandId`、同对手池键，逐局重建 decider；`-deterministic` 用固定预算替代墙钟 deadline，结果可复现。
@@ -89,7 +89,14 @@
 
   原版深追对手配置可保存为 `deep-high-v5.json`。配置为 `{"version":"balanced-v5","fan_weight":14,"fan_potential_weight":6,"fan_potential_max_shanten":4,"claim_margin":4,"defense_weight":0.7,"enable_shape_dingque":true}`。
 
-- `balanced-v9` 为当前生产默认，目标是压低“被少数大牌反超”的尾部损失：保留 v8 的 `fan_weight=4`、`fan_potential_weight=4`、`claim_margin=2`，启用赔额感知危险 `danger.payout_scale=0.5`、`danger.exact_wall_threshold=16`、`danger.exact_scale=2`；`win_policy` 默认关闭，`endgame.danger_weight=0`。`balanced-v8` 快照与指纹保留用于回滚；`human_like` 作为真人风格对手（更保守的小胡取舍、较低赔额权重）参与 16 手场次评测。
+- `balanced-v10` 为当前生产默认，目标是提高全番型（碰碰胡、七对/龙七对、清一色、金钩钓等）的出手频率，而不是只追清一色或平胡：
+  - `enable_pattern_payout` 用真实番表 `rule.FanMultiplier` 的倍数凸性给路线计价，`pattern_payout_weight=1.75`；`pattern_payout_cap=8` 压住极端大牌，`pattern_payout_min_wall=24` 让高番追求集中在中前盘。路线权重 `pattern_triplet_weight=4.5`、`pattern_seven_pairs_weight=1.55`、`pattern_jingou_weight=1`、`pattern_flush_weight=1.45`。
+  - `enable_suit_supply` 用对手已声明缺门估计花色供给，`suit_supply_scale=1`、`suit_supply_cap=1.6`；供给只放大非听牌的进攻进张和清一色路线时钟，不重复计入已有的听牌释放和危险模型。
+  - 路线型碰牌奖励 `claim.pattern_pong_bonus=4`；碰牌会摧毁七对时不给奖励。`win_policy` 开启保守的小胡取舍（`min_wall=18`、点炮只拒 ×1、自摸只拒 ×2、`min_upgrade_multiple=2`、`min_upgrade_rate=0.125`）。
+  - 开发 offset 7300000/7400000 做路线、cap、min-wall 和 win-policy 消融；最终配置在未参与调参的 held-out offset 9500000/9600000 完成 2000 场×16 手复验：每手每座净分差为 −0.011 / −0.002，95% CI 分别为 [−0.107, +0.085] / [−0.094, +0.092]（场次分差 −0.180 / −0.026）；`high_fan_deal_in_loss` 差 +0.025 / +0.045（≤ +0.05 护栏）；`deal_in_diff` +0.0006 / +0.0001；平均胡番 2.580/2.569（v9 2.495/2.495），5 番及以上胡牌率 4.72%/4.70%（v9 4.05%/3.99%）；番型出现次数相对 v9：碰碰胡系（含清对）+36%/+32%、七对系（含龙七对/清七对/清龙七对）+8%/+10%、清一色系（含清对/清七对/清龙七对）+34%/+33%、金钩钓 +238%/+200%。
+  - 平胡占比仅下降约 3%，七对系和平均胡番没有达到调参前设想的 +25%/+0.15；把 `pattern_payout_cap` 调到 10 可把七对系提高到约 +18%、清一色系约 +41%、平均胡番约 +0.10，但 held-out `high_fan_deal_in_loss` 会升到约 +0.11、突破尾部护栏，因此默认保留 cap 8。需要更激进的大牌率时用 JSON overlay `{"pattern_payout_cap":10}` 单独评测，不要直接改生产默认。
+  - 确定性决策 p95/p99 0.3/0.9ms；非确定性 200 场抽查 p95 0.41ms、p99 1.11ms，零故障。`balanced-v10` 快照和指纹已锁定；回滚时把 `FrozenProductionConfig` 指回 `FrozenBalancedV9Config` 并恢复 v9 的 `DefaultConfig`，保留 v10 快照用于复现。
+- `balanced-v9` 是 v10 之前的生产默认，目标是压低“被少数大牌反超”的尾部损失：保留 v8 的 `fan_weight=4`、`fan_potential_weight=4`、`claim_margin=2`，启用赔额感知危险 `danger.payout_scale=0.5`、`danger.exact_wall_threshold=16`、`danger.exact_scale=2`；`win_policy` 默认关闭，`endgame.danger_weight=0`。`balanced-v8` 快照与指纹保留用于回滚；`human_like` 作为真人风格对手（更保守的小胡取舍、较低赔额权重）参与 16 手场次评测。
 
   v9 生产候选（赔额危险、`win_policy` 关闭）在 held-out offset 9300000/9400000 完成 2000 场×16 手门禁，`Adopt=false`：均值未超过 +0.05 且 CI 下界 ≤0。`win_policy` 的 2000 场消融在开发 offset 5000000 进行，所有变体相对 v8 回退：激进 −2.12/−2.38、保守 −2.35/−2.61、最小（只跳过 1 番）−0.14/−0.40；因此生产默认不启用小胡取舍，`win_policy` 代码、调参参数和测试保留，可通过 overlay 开启后重新评测。提高番权重的消融也没有收益：`fan_weight=6` 平均胡番仅 2.51→2.61，场次净分 +0.09/−0.18；`endgame.danger_weight` 在真实对局中几乎不触发（权重 5 时 2000 场仅 −0.01），默认置 0。
 

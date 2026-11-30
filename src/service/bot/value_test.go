@@ -132,9 +132,9 @@ func TestOffenseValueScoresNearPureHand(t *testing.T) {
 
 	engine = NewEngine(rules, DefaultConfig())
 	session = &decisionSession{engine: engine, observation: observation}
-	target := engine.patternPotential(observation, hand, nil, assessment)
+	target := engine.patternPayoutPotential(observation, hand, nil, assessment)
 	score, _, _ = session.offenseValue(observation, hand, nil, assessment)
-	want := base + engine.config.FanPotentialWeight*target
+	want := base + engine.config.PatternPayoutWeight*target
 	if target <= 0 || math.Abs(score-want) > 1e-9 {
 		t.Fatalf("production offense = %v, want %v", score, want)
 	}

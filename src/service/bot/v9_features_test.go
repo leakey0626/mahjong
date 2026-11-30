@@ -161,6 +161,7 @@ func TestWinPolicyBreakTenpaiCandidates(t *testing.T) {
 	observation.OwnDrawn = &winningTile
 	config := DefaultConfig()
 	config.Budget.Deterministic = true
+	config.PatternPayoutMinWall = 0
 	session := &decisionSession{
 		engine:      NewEngine(rule.NewSichuan(), config),
 		ctx:         context.Background(),

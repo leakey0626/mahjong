@@ -451,7 +451,7 @@ func (s *decisionSession) discardOptions(observation Observation, tiles []entity
 			if !ok {
 				continue
 			}
-			options[index].assessment.Ukeire = s.engine.ukeireOf(remaining, melds, options[index].assessment, observation)
+			s.engine.assignUkeire(observation, remaining, melds, &options[index].assessment)
 			var fan, multiplier int64
 			options[index].offense, fan, multiplier = s.offenseValue(
 				observation, remaining, melds, options[index].assessment)
@@ -616,6 +616,9 @@ func (s *decisionSession) offenseValue(
 	}
 	payer := s.payerFactor(observation)
 	score := s.fullOffense(assessment)
+	if !assessment.Ting {
+		score += ukeireWeight * assessment.SupplyUkeire
+	}
 	var fan, multiplier int64
 	if assessment.Ting {
 		if s.engine.config.EnableLiveWaitValue {
@@ -627,9 +630,14 @@ func (s *decisionSession) offenseValue(
 		}
 	}
 	var potential float64
-	if s.engine.config.EnablePatternTargets {
+	weight := s.engine.config.FanPotentialWeight
+	switch {
+	case s.engine.config.EnablePatternPayout && s.engine.config.EnablePatternTargets:
+		potential = s.engine.patternPayoutPotential(observation, tiles, melds, assessment)
+		weight = s.engine.config.PatternPayoutWeight
+	case s.engine.config.EnablePatternTargets:
 		potential = s.engine.patternPotential(observation, tiles, melds, assessment)
-	} else {
+	default:
 		potential = s.engine.fanPotential(observation, tiles, melds, assessment, s.engine.config.FanPotentialMaxShanten)
 	}
 	if discount := s.engine.config.Race.MeldPressureDiscount; discount > 0 && potential > 0 {
@@ -641,7 +649,7 @@ func (s *decisionSession) offenseValue(
 		}
 		potential *= 1 - discount*float64(min(maxRivalMelds, 3))/3
 	}
-	score += payer * s.engine.config.FanPotentialWeight * potential
+	score += payer * weight * potential
 	return score, fan, multiplier
 }
 
@@ -799,13 +807,44 @@ func (s *decisionSession) pongValue(option entity.ClaimOption) (float64, bool) {
 		if !best.tile.Valid() {
 			return 0, false
 		}
-		return best.score + tempo, true
+		return best.score + tempo + s.patternPongBonus(hand, melds, best.tile), true
 	}
 	best := s.chooseDiscard(observation, hand, melds)
 	if !best.tile.Valid() {
 		return 0, false
 	}
-	return best.score + tempo, true
+	return best.score + tempo + s.patternPongBonus(hand, melds, best.tile), true
+}
+
+func (s *decisionSession) patternPongBonus(tiles []entity.Tile, melds []entity.Meld, discard entity.Tile) float64 {
+	config := s.engine.config
+	bonus := config.Claim.PatternPongBonus
+	if !config.EnablePatternPayout || bonus <= 0 {
+		return 0
+	}
+	observation := s.observation
+	remaining, ok := removeOneTile(tiles, discard)
+	if !ok {
+		return 0
+	}
+	assessment := s.engine.assessLight(observation, remaining, melds)
+	if len(melds) == meldLimit && assessment.Ting {
+		return bonus
+	}
+	pass := s.engine.patternPayoutInfo(
+		observation,
+		observation.OwnTiles,
+		observation.OwnMelds,
+		s.engine.assessLight(observation, observation.OwnTiles, observation.OwnMelds),
+	)
+	if pass.route == patternRouteSevenPairs {
+		return 0
+	}
+	post := s.engine.patternPayoutInfo(observation, remaining, melds, assessment)
+	if post.route == patternRouteTriplet {
+		return bonus
+	}
+	return 0
 }
 
 func (s *decisionSession) pongTempoBonus(fromSeat int) float64 {
@@ -1051,7 +1090,7 @@ func (s *decisionSession) continuedPostDrawOffense(
 		assessment := candidates[index].assessment
 		score := candidates[index].score
 		if s.engine.config.Kong.FullContinuation {
-			assessment.Ukeire = s.engine.ukeireOf(remaining, melds, assessment, observation)
+			s.engine.assignUkeire(observation, remaining, melds, &assessment)
 			score, _, _ = s.offenseValue(observation, remaining, melds, assessment)
 		}
 		if sampler != nil {

@@ -12,5 +12,18 @@ func legacyConfig() Config {
 	config.Danger.PayoutScale = 0
 	config.Danger.ExactWallThreshold = 0
 	config.Endgame.DangerWeight = 0
+	config.EnablePatternPayout = false
+	config.PatternPayoutWeight = 0
+	config.PatternPayoutMinWall = 0
+	config.PatternPayoutMaxShanten = 0
+	config.PatternPayoutCap = 0
+	config.PatternTripletWeight = 0
+	config.PatternSevenPairsWeight = 0
+	config.PatternJingouWeight = 0
+	config.PatternFlushWeight = 0
+	config.EnableSuitSupply = false
+	config.SuitSupplyScale = 0
+	config.SuitSupplyCap = 0
+	config.Claim.PatternPongBonus = 0
 	return config
 }

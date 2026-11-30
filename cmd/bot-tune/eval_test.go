@@ -45,6 +45,7 @@ func TestLoadFullConfigPreservesHistoricalDefaults(t *testing.T) {
 		arena.FrozenBalancedV7Config(),
 		arena.FrozenBalancedV8Config(),
 		arena.FrozenBalancedV9Config(),
+		arena.FrozenBalancedV10Config(),
 		arena.FrozenHumanLikeConfig(),
 	} {
 		t.Run(snapshot.Version, func(t *testing.T) {
@@ -358,9 +359,9 @@ func TestWinPolicyParamsDoNotMutateBase(t *testing.T) {
 	if candidate.WinPolicy != nil || base.WinPolicy == nil || *base.WinPolicy.MinWall != original {
 		t.Fatalf("disable leaked into base: %+v / %+v", candidate.WinPolicy, base.WinPolicy)
 	}
-	withoutPolicy := bot.DefaultConfig()
+	withoutPolicy := arena.FrozenBalancedV9Config()
 	if withoutPolicy.WinPolicy != nil {
-		t.Fatalf("production default unexpectedly enables win policy: %+v", withoutPolicy.WinPolicy)
+		t.Fatalf("balanced-v9 unexpectedly enables win policy: %+v", withoutPolicy.WinPolicy)
 	}
 	enabled.write(&withoutPolicy, true)
 	if withoutPolicy.WinPolicy == nil {

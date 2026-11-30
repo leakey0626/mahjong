@@ -326,12 +326,16 @@ func (s *decisionSession) winContinuations(window *ObservedClaimWindow, target f
 			continue
 		}
 		potential := 0.0
-		if s.engine.config.EnablePatternTargets {
-			potential = s.engine.patternPotential(observation, hand, melds, assessment)
-		}
-		if potential <= 0 {
-			potential = s.engine.fanPotential(
-				observation, hand, melds, assessment, s.engine.config.FanPotentialMaxShanten)
+		if s.engine.config.EnablePatternPayout && s.engine.config.EnablePatternTargets {
+			potential = s.engine.patternPayoutPotential(observation, hand, melds, assessment)
+		} else {
+			if s.engine.config.EnablePatternTargets {
+				potential = s.engine.patternPotential(observation, hand, melds, assessment)
+			}
+			if potential <= 0 {
+				potential = s.engine.fanPotential(
+					observation, hand, melds, assessment, s.engine.config.FanPotentialMaxShanten)
+			}
 		}
 		if potential <= 0 {
 			continue

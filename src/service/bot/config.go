@@ -74,6 +74,7 @@ type KongConfig struct {
 type ClaimConfig struct {
 	RebuildPostClaim  bool    `json:"rebuild_post_claim"`
 	SkippedDrawWeight float64 `json:"skipped_draw_weight,omitempty"`
+	PatternPongBonus  float64 `json:"pattern_pong_bonus,omitempty"`
 }
 
 // LookaheadConfig 控制近似同分弃牌的一摸续行估值。
@@ -128,6 +129,19 @@ type Config struct {
 	EnableCorrectSevenPairs bool    `json:"enable_correct_seven_pairs,omitempty"`
 	EnableLiveWaitValue     bool    `json:"enable_live_wait_value,omitempty"`
 
+	EnablePatternPayout     bool    `json:"enable_pattern_payout,omitempty"`
+	PatternPayoutWeight     float64 `json:"pattern_payout_weight,omitempty"`
+	PatternPayoutMinWall    int     `json:"pattern_payout_min_wall,omitempty"`
+	PatternPayoutMaxShanten int     `json:"pattern_payout_max_shanten,omitempty"`
+	PatternPayoutCap        float64 `json:"pattern_payout_cap,omitempty"`
+	PatternTripletWeight    float64 `json:"pattern_triplet_weight,omitempty"`
+	PatternSevenPairsWeight float64 `json:"pattern_seven_pairs_weight,omitempty"`
+	PatternJingouWeight     float64 `json:"pattern_jingou_weight,omitempty"`
+	PatternFlushWeight      float64 `json:"pattern_flush_weight,omitempty"`
+	EnableSuitSupply        bool    `json:"enable_suit_supply,omitempty"`
+	SuitSupplyScale         float64 `json:"suit_supply_scale,omitempty"`
+	SuitSupplyCap           float64 `json:"suit_supply_cap,omitempty"`
+
 	Budget BudgetConfig `json:"budget"`
 	PIMC   PIMCConfig   `json:"pimc"`
 
@@ -140,7 +154,7 @@ type Config struct {
 	WinPolicy *WinPolicyConfig `json:"win_policy,omitempty"`
 }
 
-const defaultConfigVersion = "balanced-v9"
+const defaultConfigVersion = "balanced-v10"
 
 // DefaultConfig 返回当前生产使用的均衡参数。
 func DefaultConfig() Config {
@@ -174,6 +188,19 @@ func DefaultConfig() Config {
 		WaitPayoutWeight:        0,
 		EnableCorrectSevenPairs: true,
 		EnableLiveWaitValue:     true,
+
+		EnablePatternPayout:     true,
+		PatternPayoutWeight:     1.75,
+		PatternPayoutMinWall:    24,
+		PatternPayoutMaxShanten: 2,
+		PatternPayoutCap:        8,
+		PatternTripletWeight:    4.5,
+		PatternSevenPairsWeight: 1.55,
+		PatternJingouWeight:     1.0,
+		PatternFlushWeight:      1.45,
+		EnableSuitSupply:        true,
+		SuitSupplyScale:         1,
+		SuitSupplyCap:           1.6,
 
 		Budget: BudgetConfig{
 			SafetySamples:   16,
@@ -212,6 +239,7 @@ func DefaultConfig() Config {
 		},
 		Claim: ClaimConfig{
 			SkippedDrawWeight: 0.75,
+			PatternPongBonus:  4,
 		},
 		Lookahead: LookaheadConfig{
 			Enabled:       false,
@@ -222,6 +250,18 @@ func DefaultConfig() Config {
 		Race: RaceConfig{
 			PayerScale:           1,
 			MeldPressureDiscount: 0.5,
+		},
+		WinPolicy: &WinPolicyConfig{
+			MinWall:                        intPtr(18),
+			MaxImmediateMultiplierRon:      int64Ptr(1),
+			MaxImmediateMultiplierSelfDraw: int64Ptr(2),
+			MinUpgradeMultiple:             float64Ptr(2),
+			MinEdge:                        float64Ptr(0.5),
+			Rollouts:                       intPtr(16),
+			MinUpgradeRate:                 float64Ptr(0.125),
+			UseLowerBound:                  boolPtr(true),
+			BreakTenpaiCandidates:          intPtr(1),
+			FanAwareRollout:                boolPtr(true),
 		},
 	}
 }
@@ -275,6 +315,9 @@ func (c *Config) Validate() error {
 	if weight := c.Claim.SkippedDrawWeight; weight < 0 || math.IsNaN(weight) || math.IsInf(weight, 0) {
 		return errors.New("skipped draw weight must be finite and nonnegative")
 	}
+	if bonus := c.Claim.PatternPongBonus; bonus < 0 || bonus > 10 || math.IsNaN(bonus) || math.IsInf(bonus, 0) {
+		return errors.New("pattern pong bonus out of range")
+	}
 	if c.FanPotentialWeight < 0 {
 		return errors.New("fan potential weight must not be negative")
 	}
@@ -286,6 +329,36 @@ func (c *Config) Validate() error {
 	}
 	if c.WaitPayoutWeight < 0 {
 		return errors.New("wait payout weight must not be negative")
+	}
+	if weight := c.PatternPayoutWeight; weight < 0 || weight > 20 || math.IsNaN(weight) || math.IsInf(weight, 0) {
+		return errors.New("pattern payout weight out of range")
+	}
+	if c.PatternPayoutMinWall < 0 || c.PatternPayoutMinWall > constant.WallSize {
+		return errors.New("pattern payout min wall out of range")
+	}
+	if c.PatternPayoutMaxShanten < 0 || c.PatternPayoutMaxShanten > 8 {
+		return errors.New("pattern payout max shanten out of range")
+	}
+	if cap := c.PatternPayoutCap; cap < 0 || cap > 64 || math.IsNaN(cap) || math.IsInf(cap, 0) {
+		return errors.New("pattern payout cap out of range")
+	}
+	for _, weight := range []float64{
+		c.PatternTripletWeight,
+		c.PatternSevenPairsWeight,
+		c.PatternJingouWeight,
+		c.PatternFlushWeight,
+	} {
+		if weight < 0 || weight > 10 || math.IsNaN(weight) || math.IsInf(weight, 0) {
+			return errors.New("pattern route weight out of range")
+		}
+	}
+	if c.EnableSuitSupply {
+		if scale := c.SuitSupplyScale; scale < 0 || scale > 4 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+			return errors.New("suit supply scale out of range")
+		}
+		if cap := c.SuitSupplyCap; cap < 1 || cap > 4 || math.IsNaN(cap) || math.IsInf(cap, 0) {
+			return errors.New("suit supply cap out of range")
+		}
 	}
 	if err := c.Danger.validate(); err != nil {
 		return err

@@ -25,7 +25,7 @@ func TestMeldPressureDiscountsSpeculativeFan(t *testing.T) {
 	for _, won := range []bool{false, true} {
 		observation.Won[1] = won
 		assessment := original.engine.assess13(observation, hand, nil)
-		potential := original.engine.patternPotential(observation, hand, nil, assessment)
+		potential := original.engine.patternPayoutPotential(observation, hand, nil, assessment)
 		if potential <= 0 {
 			t.Fatal("fixture must have speculative fan value")
 		}
@@ -33,7 +33,7 @@ func TestMeldPressureDiscountsSpeculativeFan(t *testing.T) {
 		newScore, _, _ := adjusted.offenseValue(observation, hand, nil, assessment)
 		wantDrop := 0.0
 		if !won {
-			wantDrop = baseline.FanPotentialWeight * potential * 0.5
+			wantDrop = baseline.PatternPayoutWeight * potential * 0.5
 		}
 		if math.Abs(old-newScore-wantDrop) > 1e-9 {
 			t.Fatalf("won=%v score change = %v, want %v", won, old-newScore, wantDrop)

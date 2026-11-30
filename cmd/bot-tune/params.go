@@ -119,6 +119,101 @@ func tuningParameters() []floatParam {
 			applicable: func(config bot.Config) bool { return config.FanPotentialWeight > 0 },
 		},
 		{
+			name:   "pattern_payout_weight",
+			values: []float64{0, 1, 1.75, 2, 2.25, 3, 4, 6},
+			read:   func(config bot.Config) float64 { return config.PatternPayoutWeight },
+			write:  func(config *bot.Config, value float64) { config.PatternPayoutWeight = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_payout_cap",
+			values: []float64{0, 6, 8, 10, 12, 16},
+			read:   func(config bot.Config) float64 { return config.PatternPayoutCap },
+			write:  func(config *bot.Config, value float64) { config.PatternPayoutCap = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_payout_min_wall",
+			values: []float64{0, 8, 12, 16, 20, 24},
+			read:   func(config bot.Config) float64 { return float64(config.PatternPayoutMinWall) },
+			write:  func(config *bot.Config, value float64) { config.PatternPayoutMinWall = int(value) },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_payout_max_shanten",
+			values: []float64{1, 2, 3, 4},
+			read:   func(config bot.Config) float64 { return float64(config.PatternPayoutMaxShanten) },
+			write:  func(config *bot.Config, value float64) { config.PatternPayoutMaxShanten = int(value) },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_triplet_weight",
+			values: []float64{0, 1, 2, 3.5, 4.5, 5},
+			read:   func(config bot.Config) float64 { return config.PatternTripletWeight },
+			write:  func(config *bot.Config, value float64) { config.PatternTripletWeight = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_seven_pairs_weight",
+			values: []float64{0, 0.5, 1, 1.5, 1.55, 2.5},
+			read:   func(config bot.Config) float64 { return config.PatternSevenPairsWeight },
+			write:  func(config *bot.Config, value float64) { config.PatternSevenPairsWeight = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_jingou_weight",
+			values: []float64{0, 0.5, 1, 1.5, 2.5},
+			read:   func(config bot.Config) float64 { return config.PatternJingouWeight },
+			write:  func(config *bot.Config, value float64) { config.PatternJingouWeight = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:   "pattern_flush_weight",
+			values: []float64{0, 0.5, 1, 1.1, 1.45, 1.5, 2},
+			read:   func(config bot.Config) float64 { return config.PatternFlushWeight },
+			write:  func(config *bot.Config, value float64) { config.PatternFlushWeight = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnablePatternPayout && config.EnablePatternTargets
+			},
+		},
+		{
+			name:       "suit_supply_scale",
+			values:     []float64{0, 0.5, 1, 1.5, 2},
+			read:       func(config bot.Config) float64 { return config.SuitSupplyScale },
+			write:      func(config *bot.Config, value float64) { config.SuitSupplyScale = value },
+			applicable: func(config bot.Config) bool { return config.EnableSuitSupply },
+		},
+		{
+			name:       "suit_supply_cap",
+			values:     []float64{1, 1.2, 1.6, 2, 3},
+			read:       func(config bot.Config) float64 { return config.SuitSupplyCap },
+			write:      func(config *bot.Config, value float64) { config.SuitSupplyCap = value },
+			applicable: func(config bot.Config) bool { return config.EnableSuitSupply },
+		},
+		{
+			name:   "claim_pattern_pong_bonus",
+			values: []float64{0, 1, 2, 4, 6},
+			read:   func(config bot.Config) float64 { return config.Claim.PatternPongBonus },
+			write:  func(config *bot.Config, value float64) { config.Claim.PatternPongBonus = value },
+			applicable: func(config bot.Config) bool {
+				return config.EnableClaims && config.EnablePatternPayout
+			},
+		},
+		{
 			name:   "wait_payout_weight",
 			values: []float64{0, 0.5, 1, 2},
 			read:   func(config bot.Config) float64 { return config.WaitPayoutWeight },
@@ -411,6 +506,16 @@ func tuningToggles() []toggleParam {
 			name:  "enable_dingque_mc",
 			read:  func(config bot.Config) bool { return config.EnableDingqueMC },
 			write: func(config *bot.Config, value bool) { config.EnableDingqueMC = value },
+		},
+		{
+			name:  "enable_pattern_payout",
+			read:  func(config bot.Config) bool { return config.EnablePatternPayout },
+			write: func(config *bot.Config, value bool) { config.EnablePatternPayout = value },
+		},
+		{
+			name:  "enable_suit_supply",
+			read:  func(config bot.Config) bool { return config.EnableSuitSupply },
+			write: func(config *bot.Config, value bool) { config.EnableSuitSupply = value },
 		},
 		{
 			name: "wait_fan_copies",
@@ -811,6 +916,17 @@ func runAblate(r *runner, base bot.Config, seeds []int64, pool opponentPool) ([]
 			config.Endgame.SimulateClaims = true
 		}},
 		{"ablate/win_policy_off", func(config *bot.Config) { config.WinPolicy = nil }},
+		{"ablate/pattern_payout_off", func(config *bot.Config) { config.EnablePatternPayout = false }},
+		{"ablate/suit_supply_off", func(config *bot.Config) { config.EnableSuitSupply = false }},
+		{"ablate/pattern_triplet_off", func(config *bot.Config) { config.PatternTripletWeight = 0 }},
+		{"ablate/pattern_seven_pairs_off", func(config *bot.Config) { config.PatternSevenPairsWeight = 0 }},
+		{"ablate/pattern_jingou_off", func(config *bot.Config) { config.PatternJingouWeight = 0 }},
+		{"ablate/pattern_flush_off", func(config *bot.Config) { config.PatternFlushWeight = 0 }},
+		{"ablate/pattern_pong_bonus_off", func(config *bot.Config) { config.Claim.PatternPongBonus = 0 }},
+		{"ablate/pattern_payout_cap_off", func(config *bot.Config) { config.PatternPayoutCap = 0 }},
+		{"ablate/pattern_payout_max_shanten_wide", func(config *bot.Config) {
+			config.PatternPayoutMaxShanten = 4
+		}},
 		{"ablate/budget_low", func(config *bot.Config) {
 			config.Budget.SafetySamples = 4
 			config.Budget.TopCandidates = 3

@@ -21,11 +21,12 @@ const (
 )
 
 type handAssessment struct {
-	Shanten int
-	Waits   []entity.Tile
-	Ukeire  int
-	Ting    bool
-	Pig     bool
+	Shanten      int
+	Waits        []entity.Tile
+	Ukeire       int
+	SupplyUkeire float64
+	Ting         bool
+	Pig          bool
 }
 
 func kindIndex(tile entity.Tile) int {
@@ -107,8 +108,28 @@ func (e *Engine) assessLight(observation Observation, tiles []entity.Tile, melds
 
 func (e *Engine) assess13(observation Observation, tiles []entity.Tile, melds []entity.Meld) handAssessment {
 	assessment := e.assessLight(observation, tiles, melds)
-	assessment.Ukeire = e.ukeireOf(tiles, melds, assessment, observation)
+	e.assignUkeire(observation, tiles, melds, &assessment)
 	return assessment
+}
+
+func (e *Engine) assignUkeire(observation Observation, tiles []entity.Tile, melds []entity.Meld, assessment *handAssessment) {
+	if assessment == nil {
+		return
+	}
+	total, bySuit := e.ukeireBreakdownOf(tiles, melds, *assessment, observation)
+	assessment.Ukeire = total
+	assessment.SupplyUkeire = 0
+	if assessment.Ting || total == 0 {
+		return
+	}
+	factors := e.suitSupplyFactors(observation)
+	var supply float64
+	for suit := constant.SuitWan; suit <= constant.SuitTong; suit++ {
+		if relation := factors[suit]; relation > 1 {
+			supply += float64(bySuit[suit]) * (relation - 1)
+		}
+	}
+	assessment.SupplyUkeire = supply
 }
 
 func shantenOf(tiles []entity.Tile, meldCount int) int {
@@ -349,19 +370,29 @@ func sevenPairsShape(counts [tileKindCount]int, tileCount int) (int, bool) {
 }
 
 func (e *Engine) ukeireOf(tiles []entity.Tile, melds []entity.Meld, assessment handAssessment, observation Observation) int {
+	total, _ := e.ukeireBreakdownOf(tiles, melds, assessment, observation)
+	return total
+}
+
+func (e *Engine) ukeireBreakdownOf(
+	tiles []entity.Tile,
+	melds []entity.Meld,
+	assessment handAssessment,
+	observation Observation,
+) (total int, bySuit [constant.SuitCount + 1]int) {
 	if len(tiles) != constant.HandSize-3*len(melds) {
-		return 0
+		return 0, bySuit
 	}
 	remaining := remainingCounts(observation)
 	if assessment.Shanten <= 0 || (e.config.EnableCorrectSevenPairs && assessment.Ting) {
-		total := 0
 		for _, tile := range assessment.Waits {
-			total += remaining[kindIndex(tile)]
+			copies := remaining[kindIndex(tile)]
+			total += copies
+			bySuit[tile.Suit] += copies
 		}
-		return total
+		return total, bySuit
 	}
 	base := assessment.Shanten
-	total := 0
 	counts := countKinds(tiles)
 	codes, validCodes := shantenSuitCodes(&counts)
 	profiles := shantenSuitProfiles(codes)
@@ -392,6 +423,7 @@ func (e *Engine) ukeireOf(tiles []entity.Tile, melds []entity.Meld, assessment h
 			}
 			if afterDraw < base {
 				total += copiesLeft
+				bySuit[candidate.Suit] += copiesLeft
 				continue
 			}
 		}
@@ -410,9 +442,10 @@ func (e *Engine) ukeireOf(tiles []entity.Tile, melds []entity.Meld, assessment h
 		}
 		if standard < base {
 			total += copiesLeft
+			bySuit[candidate.Suit] += copiesLeft
 		}
 	}
-	return total
+	return total, bySuit
 }
 
 func hasDingqueTiles(suit constant.Suit, tiles []entity.Tile, melds []entity.Meld) bool {

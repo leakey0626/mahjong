@@ -55,7 +55,39 @@ func (Mechanical) Decide(_ context.Context, observation bot.Observation) (bot.De
 
 // FrozenProductionConfig returns the current production benchmark snapshot.
 func FrozenProductionConfig() bot.Config {
-	return FrozenBalancedV9Config()
+	return FrozenBalancedV10Config()
+}
+
+// FrozenBalancedV10Config preserves the balanced-v10 strategy for comparisons.
+func FrozenBalancedV10Config() bot.Config {
+	config := FrozenBalancedV9Config()
+	config.Version = "balanced-v10"
+	config.EnablePatternPayout = true
+	config.PatternPayoutWeight = 1.75
+	config.PatternPayoutMinWall = 24
+	config.PatternPayoutMaxShanten = 2
+	config.PatternPayoutCap = 8
+	config.PatternTripletWeight = 4.5
+	config.PatternSevenPairsWeight = 1.55
+	config.PatternJingouWeight = 1
+	config.PatternFlushWeight = 1.45
+	config.EnableSuitSupply = true
+	config.SuitSupplyScale = 1
+	config.SuitSupplyCap = 1.6
+	config.Claim.PatternPongBonus = 4
+	config.WinPolicy = &bot.WinPolicyConfig{
+		MinWall:                        arenaIntPtr(18),
+		MaxImmediateMultiplierRon:      arenaInt64Ptr(1),
+		MaxImmediateMultiplierSelfDraw: arenaInt64Ptr(2),
+		MinUpgradeMultiple:             arenaFloat64Ptr(2),
+		MinEdge:                        arenaFloat64Ptr(0.5),
+		Rollouts:                       arenaIntPtr(16),
+		MinUpgradeRate:                 arenaFloat64Ptr(0.125),
+		UseLowerBound:                  arenaBoolPtr(true),
+		BreakTenpaiCandidates:          arenaIntPtr(1),
+		FanAwareRollout:                arenaBoolPtr(true),
+	}
+	return config
 }
 
 // FrozenBalancedV9Config preserves the balanced-v9 strategy for comparisons.
