@@ -43,6 +43,11 @@ func TestArenaBaseFan(t *testing.T) {
 			concealed: arenaCountsOf(0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5),
 			wantFan:   7,
 		},
+		{
+			name:      "pure seven pairs with two roots",
+			concealed: arenaCountsOf(0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 6, 6, 6, 6),
+			wantFan:   7,
+		},
 	}
 	for _, test := range cases {
 		if got := arenaBaseFan(test.concealed, test.meldTiles, test.openMelds, test.exposedMelds); got != test.wantFan {

@@ -119,8 +119,8 @@ func buildFanResult(
 	}
 
 	rootFan := roots
-	if candidate.sevenPairs && rootFan > 0 {
-		rootFan--
+	if candidate.sevenPairs {
+		rootFan = 0
 	}
 	if rootFan > 0 {
 		add("根", int64(rootFan))

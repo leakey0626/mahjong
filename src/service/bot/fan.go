@@ -56,10 +56,6 @@ func arenaBaseFan(concealed, meldTiles arenaCounts, openMelds, exposedMelds int)
 		} else {
 			pairFan = 3
 		}
-		pairFan += roots
-		if dragonPairs {
-			pairFan--
-		}
 		shapeFan = max(shapeFan, pairFan)
 	}
 
