@@ -327,3 +327,56 @@ func TestPolicyEventsFrom(t *testing.T) {
 		t.Fatalf("second event = %+v", events[1])
 	}
 }
+
+func TestRetainedExchangeTiles(t *testing.T) {
+	base := mappingObservation()
+	base.Phase = constant.HandPhasePlaying
+	base.Seat = 0
+	base.ExchangeDirection = constant.ExchangeNext
+	base.TileCounts = [constant.SeatCount]int{1: 1}
+	base.OwnSentTiles = []entity.Tile{
+		tile(constant.SuitWan, 1), tile(constant.SuitWan, 1), tile(constant.SuitWan, 2),
+	}
+	base.DiscardHistory = []entity.Discard{
+		{Seat: 1, Tile: tile(constant.SuitWan, 1), TurnSeq: 1},
+		{Seat: 0, Tile: tile(constant.SuitTiao, 4), TurnSeq: 2},
+	}
+	base.Melds[1] = []entity.Meld{{
+		Kind:     constant.MeldKindPong,
+		Tiles:    []entity.Tile{tile(constant.SuitWan, 2), tile(constant.SuitWan, 2), tile(constant.SuitWan, 2)},
+		FromSeat: 0,
+	}}
+	position, err := policyPositionFrom(base, policyTaskTurn)
+	if err != nil {
+		t.Fatalf("turn position: %v", err)
+	}
+	if got := position.exchangeRetained[0]; got != 1 {
+		t.Fatalf("retained 1w = %d, want 1", got)
+	}
+	if got := position.exchangeRetained[1]; got != 0 {
+		t.Fatalf("retained 2w = %d, want 0", got)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*Observation)
+		task   policyTask
+	}{
+		{"unknown direction", func(o *Observation) { o.ExchangeDirection = constant.ExchangeDirection(0) }, policyTaskTurn},
+		{"recipient won", func(o *Observation) { o.Won[1] = true }, policyTaskTurn},
+		{"mixed sent suits", func(o *Observation) { o.OwnSentTiles[2] = tile(constant.SuitTiao, 2) }, policyTaskTurn},
+		{"concealed count guard", func(o *Observation) { o.TileCounts[1] = 0 }, policyTaskTurn},
+		{"exchange phase", func(*Observation) {}, policyTaskExchange},
+	}
+	for _, test := range cases {
+		observation := base
+		test.mutate(&observation)
+		position, err := policyPositionFrom(observation, test.task)
+		if err != nil {
+			t.Fatalf("%s position: %v", test.name, err)
+		}
+		if position.exchangeRetained != (arenaCounts{}) {
+			t.Fatalf("%s retained = %v, want empty", test.name, position.exchangeRetained)
+		}
+	}
+}

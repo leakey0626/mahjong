@@ -128,8 +128,9 @@ func policyPositionFrom(observation Observation, task policyTask) (policyPositio
 
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		player := policyPlayer{
-			won:      arenaIntOf(observation.Won[seat]),
-			voidSuit: policyVoidSuit(observation.SeatDingqueSuit[seat]),
+			won:            arenaIntOf(observation.Won[seat]),
+			voidSuit:       policyVoidSuit(observation.SeatDingqueSuit[seat]),
+			concealedCount: observation.TileCounts[seat],
 		}
 		melds := observation.Melds[seat]
 		if len(melds) > arenaMeldsPerHand {
@@ -192,7 +193,118 @@ func policyPositionFrom(observation Observation, task policyTask) (policyPositio
 		visible[key.tile]++
 	}
 	position.publicTiles = visible
+	if task >= policyTaskTurn {
+		position.exchangeRetained = retainedExchangeTiles(observation, &position)
+	}
 	return position, nil
+}
+
+func retainedExchangeTiles(observation Observation, position *policyPosition) arenaCounts {
+	var none arenaCounts
+	if position.exchangeOffset == 0 || len(observation.OwnSentTiles) != constant.ExchangeTileCount {
+		return none
+	}
+	recipient := (position.seat + position.exchangeOffset) % constant.SeatCount
+	if observation.Won[recipient] {
+		return none
+	}
+	sent := make([]int, 0, constant.ExchangeTileCount)
+	for _, tile := range observation.OwnSentTiles {
+		id, ok := policyTileID(tile)
+		if !ok {
+			return none
+		}
+		sent = append(sent, id)
+	}
+	for _, id := range sent[1:] {
+		if id/9 != sent[0]/9 {
+			return none
+		}
+	}
+	var retained arenaCounts
+	for _, id := range sent {
+		retained[id]++
+	}
+	for _, discard := range observation.DiscardHistory {
+		if discard.Seat != recipient {
+			continue
+		}
+		id, ok := policyTileID(discard.Tile)
+		if !ok {
+			return none
+		}
+		retained[id]--
+	}
+	for _, meld := range observation.Melds[recipient] {
+		size := 4
+		if meld.Kind == constant.MeldKindPong {
+			size = 3
+		}
+		if len(meld.Tiles) != size {
+			return none
+		}
+		id, ok := policyTileID(meld.Tiles[0])
+		if !ok {
+			return none
+		}
+		for _, tile := range meld.Tiles {
+			other, ok := policyTileID(tile)
+			if !ok || other != id {
+				return none
+			}
+		}
+		borrowed := 0
+		if meld.Kind != constant.MeldKindKongConcealed && meld.FromSeat >= 0 && meld.FromSeat < constant.SeatCount &&
+			meld.FromSeat != recipient {
+			borrowed = 1
+		}
+		retained[id] -= size - borrowed
+	}
+	type robbedTile struct {
+		seat int
+		tile int
+	}
+	robbed := make(map[robbedTile]struct{})
+	for _, win := range observation.Wins {
+		if !win.RobKong {
+			continue
+		}
+		id, ok := policyTileID(win.Tile)
+		if !ok {
+			return none
+		}
+		robbed[robbedTile{seat: win.FromSeat, tile: id}] = struct{}{}
+	}
+	if window := observation.CurrentClaimWindow; window != nil && window.RobKong {
+		id, ok := policyTileID(window.Tile)
+		if !ok {
+			return none
+		}
+		robbed[robbedTile{seat: window.FromSeat, tile: id}] = struct{}{}
+	}
+	for key := range robbed {
+		if key.seat == recipient {
+			retained[key.tile]--
+		}
+	}
+
+	var clipped arenaCounts
+	total := 0
+	for tile := 0; tile < 27; tile++ {
+		if retained[tile] > 0 {
+			clipped[tile] = retained[tile]
+			total += retained[tile]
+		}
+	}
+	if total > position.players[recipient].concealedCount {
+		return none
+	}
+	for tile := 0; tile < 27; tile++ {
+		if clipped[tile] > 4-position.publicTiles[tile]-position.hand[tile] {
+			return none
+		}
+	}
+	return clipped
 }
 
 func policyEventsFrom(observation Observation) []policyEvent {

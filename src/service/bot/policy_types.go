@@ -59,6 +59,7 @@ const (
 	weightEVMaxWall
 	weightEVModel
 	weightEVExposureEdge
+	weightTerminalPoints
 	weightCount
 )
 
@@ -79,26 +80,28 @@ type policyEvent struct {
 }
 
 type policyPlayer struct {
-	won       int
-	voidSuit  int
-	meldCount int
-	meldTiles [4]int
-	meldKinds [4]int
+	won            int
+	voidSuit       int
+	meldCount      int
+	concealedCount int
+	meldTiles      [4]int
+	meldKinds      [4]int
 }
 
 type policyPosition struct {
-	hand           arenaCounts
-	publicTiles    arenaCounts
-	players        [4]policyPlayer
-	task           policyTask
-	seat           int
-	wall           int
-	turn           int
-	claimFrom      int
-	drawn          int
-	afterKong      int
-	specialClaim   int
-	exchangeOffset int
+	hand             arenaCounts
+	publicTiles      arenaCounts
+	players          [4]policyPlayer
+	task             policyTask
+	seat             int
+	wall             int
+	turn             int
+	claimFrom        int
+	drawn            int
+	afterKong        int
+	specialClaim     int
+	exchangeOffset   int
+	exchangeRetained arenaCounts
 }
 
 type policyAcceptance struct {

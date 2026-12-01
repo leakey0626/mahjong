@@ -45,6 +45,7 @@ type Config struct {
 	EVMaxWall        float64 `json:"ev_max_wall"`
 	EVModel          float64 `json:"ev_model"`
 	EVExposureEdge   float64 `json:"ev_exposure_edge"`
+	TerminalPoints   float64 `json:"terminal_points"`
 }
 
 // DefaultConfig 返回 arena "中盘净分版" 决策参数。
@@ -80,10 +81,11 @@ func DefaultConfig() Config {
 		EVEdge:           1.06,
 		EVRisk:           1.25,
 		EVShape:          0.62,
-		EVMinWall:        16.0,
+		EVMinWall:        8.0,
 		EVMaxWall:        35.0,
 		EVModel:          1.0,
 		EVExposureEdge:   0.64,
+		TerminalPoints:   1.0,
 	}
 }
 
@@ -128,6 +130,7 @@ func (c Config) Validate() error {
 		{"ev_max_wall", c.EVMaxWall, 0, 64},
 		{"ev_model", c.EVModel, 0, 20},
 		{"ev_exposure_edge", c.EVExposureEdge, 0, 20},
+		{"terminal_points", c.TerminalPoints, 0, 20},
 	}
 	for _, entry := range entries {
 		if math.IsNaN(entry.value) || math.IsInf(entry.value, 0) ||
@@ -176,6 +179,7 @@ func (c Config) weights() weightSet {
 	weights[weightEVMaxWall] = c.EVMaxWall
 	weights[weightEVModel] = c.EVModel
 	weights[weightEVExposureEdge] = c.EVExposureEdge
+	weights[weightTerminalPoints] = c.TerminalPoints
 	return weights
 }
 

@@ -373,3 +373,51 @@ func TestPickNetPlanGates(t *testing.T) {
 		}
 	})
 }
+
+func TestPolicyMarksKnownSingletonFromExchange(t *testing.T) {
+	position := policyPosition{
+		task: policyTaskTurn, seat: 0, wall: 20, turn: 8,
+		claimFrom: -1, drawn: -1, exchangeOffset: 1,
+	}
+	position.exchangeRetained[2] = 1
+	for meld := 0; meld < 4; meld++ {
+		position.players[1].meldTiles[meld] = 10 + meld
+		position.players[1].meldKinds[meld] = int(policyKindPong)
+	}
+	position.players[1].meldCount = 4
+	position.players[1].concealedCount = 1
+	position.players[1].voidSuit = 2
+	weights := DefaultConfig().weights()
+
+	built := newPolicy(&position, nil, &weights)
+	if got := built.threat.exchangeRecipient; got != 1 {
+		t.Fatalf("exchange recipient = %d, want 1", got)
+	}
+	opponent := &built.threat.opponents[1]
+	if !opponent.knownSingletonSet || opponent.knownSingleton != 2 {
+		t.Fatalf("known singleton = %+v, want tile 2", opponent)
+	}
+	if opponent.knownWaitPoints != 8 {
+		t.Fatalf("known wait points = %v, want 8", opponent.knownWaitPoints)
+	}
+	if got := defenseReady(&built.threat, 1); got != 1 {
+		t.Fatalf("known wait ready = %v, want 1", got)
+	}
+	if got := defenseRiskOf(&built.threat, 1, 2); got != (defenseRiskValue{probability: 1, points: 8}) {
+		t.Fatalf("known wait risk = %+v, want {1 8}", got)
+	}
+
+	dingqueSingleton := position
+	dingqueSingleton.players[1].voidSuit = 0
+	built = newPolicy(&dingqueSingleton, nil, &weights)
+	if !built.threat.opponents[1].knownSingletonSet || built.threat.opponents[1].knownWaitPoints != 0 {
+		t.Fatalf("dingque singleton = %+v, want known without waits", built.threat.opponents[1])
+	}
+
+	manyTiles := position
+	manyTiles.players[1].concealedCount = 2
+	built = newPolicy(&manyTiles, nil, &weights)
+	if built.threat.opponents[1].knownSingletonSet {
+		t.Fatal("concealed count above one should not mark a known singleton")
+	}
+}

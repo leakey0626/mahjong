@@ -41,10 +41,11 @@ func TestDefaultConfigValues(t *testing.T) {
 		{"ev_edge", config.EVEdge, 1.06},
 		{"ev_risk", config.EVRisk, 1.25},
 		{"ev_shape", config.EVShape, 0.62},
-		{"ev_min_wall", config.EVMinWall, 16.0},
+		{"ev_min_wall", config.EVMinWall, 8.0},
 		{"ev_max_wall", config.EVMaxWall, 35.0},
 		{"ev_model", config.EVModel, 1.0},
 		{"ev_exposure_edge", config.EVExposureEdge, 0.64},
+		{"terminal_points", config.TerminalPoints, 1.0},
 	}
 	for _, test := range cases {
 		if test.got != test.want {
@@ -67,7 +68,7 @@ func TestConfigWeightsOrder(t *testing.T) {
 		&config.ExchangeReceiver, &config.TripletOpen, &config.TripletFollow,
 		&config.EVOwn, &config.EVClaims, &config.EVAdvance, &config.EVEdge,
 		&config.EVRisk, &config.EVShape, &config.EVMinWall, &config.EVMaxWall,
-		&config.EVModel, &config.EVExposureEdge,
+		&config.EVModel, &config.EVExposureEdge, &config.TerminalPoints,
 	}
 	if len(fields) != int(weightCount) {
 		t.Fatalf("config fields = %d, weights = %d", len(fields), weightCount)
@@ -97,6 +98,7 @@ func TestConfigValidate(t *testing.T) {
 		{"negative ordinary weight", func(c *Config) { c.Defense = -19 }, true},
 		{"ordinary weight below bound", func(c *Config) { c.Defense = -20.5 }, false},
 		{"negative ev weight", func(c *Config) { c.EVEdge = -0.1 }, false},
+		{"negative terminal points", func(c *Config) { c.TerminalPoints = -0.1 }, false},
 		{"ev wall at 64", func(c *Config) { c.EVMinWall, c.EVMaxWall = 0, 64 }, true},
 		{"ev wall above 64", func(c *Config) { c.EVMaxWall = 65 }, false},
 		{"ev wall order", func(c *Config) { c.EVMinWall = 30; c.EVMaxWall = 20 }, false},

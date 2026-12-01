@@ -180,3 +180,56 @@ func TestDefenseDangerSumsSeatRisks(t *testing.T) {
 		t.Fatalf("danger = %v, want %v", total, want)
 	}
 }
+
+func TestDefenseKnownSingleton(t *testing.T) {
+	ctx := defenseContext{
+		seat: 0, wall: 0, turn: 8,
+		opponents: [4]defenseOpponent{1: {
+			dingque: 0, knownSingleton: 13, knownWaitPoints: 8, knownSingletonSet: true,
+		}},
+	}
+	if got := defenseReady(&ctx, 1); got != 1 {
+		t.Fatalf("known wait ready = %v, want 1", got)
+	}
+	if got := defenseRiskOf(&ctx, 1, 13); got != (defenseRiskValue{probability: 1, points: 8}) {
+		t.Fatalf("known wait risk = %+v, want {1 8}", got)
+	}
+	if got := defenseRiskOf(&ctx, 1, 9); got != (defenseRiskValue{}) {
+		t.Fatalf("non-singleton tile risk = %+v, want zero", got)
+	}
+	noWait := ctx
+	noWait.opponents[1].knownWaitPoints = 0
+	if got := defenseReady(&noWait, 1); got != 0 {
+		t.Fatalf("known non-wait ready = %v, want 0", got)
+	}
+	if got := defenseRiskOf(&noWait, 1, 13); got != (defenseRiskValue{}) {
+		t.Fatalf("known non-wait risk = %+v, want zero", got)
+	}
+}
+
+func TestDefenseExchangeRetainedSubtractsOnlyOthers(t *testing.T) {
+	build := func() defenseContext {
+		ctx := defenseTestContext()
+		for tile := 11; tile <= 15; tile++ {
+			ctx.visible[tile] = 4
+		}
+		ctx.visible[13] = 3
+		return ctx
+	}
+	plain := build()
+	if defenseRiskOf(&plain, 1, 13).probability <= 0 {
+		t.Fatal("expected live risk before retained subtraction")
+	}
+	retained := build()
+	retained.exchangeRecipient = 2
+	retained.exchangeRetained[13] = 1
+	if got := defenseRiskOf(&retained, 1, 13); got != (defenseRiskValue{}) {
+		t.Fatalf("retained subtraction risk = %+v, want zero", got)
+	}
+	recipient := build()
+	recipient.exchangeRecipient = 1
+	recipient.exchangeRetained[13] = 1
+	if got := defenseRiskOf(&recipient, 1, 13).probability; got <= 0 {
+		t.Fatal("recipient should not subtract its own retained tiles")
+	}
+}

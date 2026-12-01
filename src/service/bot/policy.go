@@ -56,6 +56,11 @@ func newPolicy(position *policyPosition, events []policyEvent, weights *weightSe
 	p.threat.seat = position.seat
 	p.threat.wall = position.wall
 	p.threat.turn = position.turn
+	p.threat.exchangeRecipient = -1
+	if position.exchangeOffset > 0 {
+		p.threat.exchangeRecipient = (position.seat + position.exchangeOffset) % 4
+		p.threat.exchangeRetained = position.exchangeRetained
+	}
 	for tile := 0; tile < 27; tile++ {
 		p.threat.visible[tile] = position.hand[tile] + position.publicTiles[tile]
 		p.available[tile] = max(0, 4-p.threat.visible[tile])
@@ -81,12 +86,51 @@ func newPolicy(position *policyPosition, events []policyEvent, weights *weightSe
 				opponent.concealedKongs++
 			}
 		}
+		p.markKnownSingleton(seat, &player, opponent)
 	}
 	for _, event := range events {
 		opponent := &p.threat.opponents[event.seat]
 		opponent.discards = append(opponent.discards, defenseDiscard{tile: event.tile, turn: event.turn})
 	}
 	return p
+}
+
+func (p *policy) markKnownSingleton(seat int, player *policyPlayer, opponent *defenseOpponent) {
+	if seat != p.threat.exchangeRecipient || player.won != 0 || player.meldCount != 4 ||
+		player.concealedCount != 1 || opponent.dingque < 0 {
+		return
+	}
+	singleton := -1
+	for tile := 0; tile < 27; tile++ {
+		if p.threat.exchangeRetained[tile] == 1 {
+			singleton = tile
+			break
+		}
+	}
+	if singleton < 0 {
+		return
+	}
+	opponent.knownSingleton = singleton
+	opponent.knownSingletonSet = true
+	var meldTiles arenaCounts
+	for meld := 0; meld < player.meldCount; meld++ {
+		tile := player.meldTiles[meld]
+		if tile < 0 {
+			continue
+		}
+		if player.meldKinds[meld] == int(policyKindPong) {
+			meldTiles[tile] = 3
+		} else {
+			meldTiles[tile] = 4
+		}
+	}
+	if singleton/9 == opponent.dingque || meldTiles[singleton] != 0 {
+		return
+	}
+	var concealed arenaCounts
+	concealed[singleton] = 2
+	exposed := player.meldCount - opponent.concealedKongs
+	opponent.knownWaitPoints = arenaEstimatedMultiplier(arenaBaseFan(concealed, meldTiles, player.meldCount, exposed))
 }
 
 func (p *policy) decide(actions []policyAction) int {
@@ -130,6 +174,8 @@ func (p *policy) decide(actions []policyAction) int {
 		float64(p.position.wall) <= p.weights[weightEVMaxWall] &&
 		((p.position.task == policyTaskTurn && p.weights[weightEVOwn] > 0) ||
 			(p.position.task == policyTaskClaim && p.weights[weightEVClaims] > 0))
+	protectReady := p.position.task == policyTaskTurn && p.position.afterKong == 0 && p.active == 3 &&
+		p.weights[weightTripletFollow] > 0 && p.hand.distance() <= 0 && p.hasSafeLiveDiscard(actions)
 	var plans []policyNetPlan
 	for index := 0; index < len(actions); index++ {
 		action := actions[index]
@@ -137,7 +183,7 @@ func (p *policy) decide(actions []policyAction) int {
 		value := policyWorst
 		switch action.kind {
 		case policyKindDiscard:
-			ordinary := p.discard(&candidate, action.a)
+			ordinary := p.discard(&candidate, action.a, protectReady)
 			value = ordinary.score
 			if forecast && ordinary.distance <= 1 {
 				candidate.change(action.a, -1)
@@ -147,7 +193,7 @@ func (p *policy) decide(actions []policyAction) int {
 				})
 			}
 		case policyKindPass:
-			ordinary := p.evaluate(&candidate)
+			ordinary := p.evaluate(&candidate, false)
 			value = ordinary.score
 			if forecast && ordinary.distance <= 1 && p.position.claimFrom >= 0 {
 				plans = append(plans, policyNetPlan{
@@ -179,10 +225,70 @@ func (p *policy) decide(actions []policyAction) int {
 			best = index
 		}
 	}
+	if p.weights[weightTerminalPoints] > 0 && p.position.task == policyTaskTurn && p.position.wall == 0 &&
+		allDiscardActions(actions) {
+		return p.terminalDiscard(actions, best)
+	}
 	if len(plans) > 1 {
 		return p.pickNetPlan(best, plans)
 	}
 	return best
+}
+
+func allDiscardActions(actions []policyAction) bool {
+	for _, action := range actions {
+		if action.kind != policyKindDiscard {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *policy) hasSafeLiveDiscard(actions []policyAction) bool {
+	waitSuit := p.threat.opponents[(p.position.seat+1)%4].dingque
+	if waitSuit < 0 {
+		return false
+	}
+	for seat := 0; seat < 4; seat++ {
+		if seat == p.position.seat {
+			continue
+		}
+		opponent := &p.threat.opponents[seat]
+		cleared := len(opponent.meldTiles) > 0
+		if !cleared {
+			for _, discard := range opponent.discards {
+				if discard.tile/9 != waitSuit {
+					cleared = true
+					break
+				}
+			}
+		}
+		if opponent.dingque != waitSuit || !cleared {
+			return false
+		}
+	}
+	for _, action := range actions {
+		if action.kind != policyKindDiscard {
+			continue
+		}
+		hand := p.hand
+		hand.change(action.a, -1)
+		if p.voidTiles(&hand) > 0 || hand.distance() != 0 || defenseDanger(&p.threat, action.a) > 0 {
+			continue
+		}
+		info := p.acceptance(&hand, 0, false, false)
+		wallCopies := 0
+		for waits := info.mask; waits != 0; waits &= waits - 1 {
+			tile := bits.TrailingZeros32(waits)
+			if tile/9 == waitSuit {
+				wallCopies += p.available[tile]
+			}
+		}
+		if wallCopies >= 2 {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *policy) initializeNetWorld() {
@@ -753,7 +859,71 @@ func (p *policy) settlementPayout(hand *handState) float64 {
 	return best
 }
 
-func (p *policy) evaluate(hand *handState) policyValue {
+func (p *policy) terminalDiscard(actions []policyAction, ordinary int) int {
+	var ready [4]float64
+	var settlementLoss [4]float64
+	for seat := 0; seat < 4; seat++ {
+		ready[seat] = defenseReady(&p.threat, seat)
+		if ready[seat] <= 0 {
+			continue
+		}
+		mass := 0.0
+		points := 0.0
+		for tile := 0; tile < 27; tile++ {
+			risk := defenseRiskOf(&p.threat, seat, tile)
+			mass += risk.probability
+			points += risk.probability * risk.points
+		}
+		if mass > 0 {
+			settlementLoss[seat] = points / mass
+		} else {
+			settlementLoss[seat] = 1.8 + 2.4*ready[seat]
+		}
+	}
+
+	ronMultiplier := 1.0
+	if p.position.afterKong != 0 {
+		ronMultiplier = 2
+	}
+	net := func(index int) float64 {
+		tile := actions[index].a
+		p.hand.change(tile, -1)
+		payout := 0.0
+		if p.voidTiles(&p.hand) == 0 {
+			payout = p.settlementPayout(&p.hand)
+		}
+		p.hand.change(tile, 1)
+
+		value := 0.0
+		for seat := 0; seat < 4; seat++ {
+			if seat == p.position.seat || p.position.players[seat].won != 0 {
+				continue
+			}
+			risk := defenseRiskOf(&p.threat, seat, tile)
+			ron := math.Min(risk.probability, ready[seat])
+			value -= ron * risk.points * ronMultiplier
+			if payout > 0 {
+				value += (1 - ready[seat]) * payout
+			} else {
+				value -= (ready[seat] - ron) * settlementLoss[seat]
+			}
+		}
+		return value
+	}
+
+	best := ordinary
+	bestValue := net(best)
+	for index := range actions {
+		value := net(index)
+		if value > bestValue+1e-9 {
+			bestValue = value
+			best = index
+		}
+	}
+	return best
+}
+
+func (p *policy) evaluate(hand *handState, protectReady bool) policyValue {
 	distance := hand.distance()
 	project := distance == 0 && p.position.wall >= 3 && p.weights[weightProjectWait] > 0
 	info := p.acceptance(hand, distance, true, project)
@@ -791,8 +961,11 @@ func (p *policy) evaluate(hand *handState) policyValue {
 		}
 		if p.weights[weightTripletFollow] > 0 && distance > 0 && distance <= 4 {
 			route := arenaLiveTripletRoutes(hand.tiles, p.available, hand.melds, hand.voidSuit, hand.meldSuitMask)
-			score += p.weights[weightTripletFollow] * arenaTripletsPotentialRoutes(route, p.available, distance,
-				p.position.wall, p.active)
+			routeWeight := p.weights[weightTripletFollow]
+			if protectReady {
+				routeWeight *= 0.5
+			}
+			score += routeWeight * arenaTripletsPotentialRoutes(route, p.available, distance, p.position.wall, p.active)
 		}
 	}
 	score -= p.weights[weightVoid] * 0.85 * float64(p.voidTiles(hand))
@@ -818,9 +991,9 @@ func (p *policy) evaluate(hand *handState) policyValue {
 	return policyValue{score: score, distance: distance, copies: info.copies, discard: -1}
 }
 
-func (p *policy) discard(hand *handState, tile int) policyValue {
+func (p *policy) discard(hand *handState, tile int, protectReady bool) policyValue {
 	hand.change(tile, -1)
-	result := p.evaluate(hand)
+	result := p.evaluate(hand, protectReady)
 	result.discard = tile
 	hand.change(tile, 1)
 	urgency := arenaClamp(0.73+0.18*float64(result.distance)-0.015*result.copies, 0.52, 1.30)
@@ -845,7 +1018,7 @@ func (p *policy) bestDiscard(hand *handState) policyValue {
 	}
 	for tile := 0; tile < 27; tile++ {
 		if hand.tiles[tile] > 0 && (forcedSuit < 0 || tile/9 == forcedSuit) {
-			value := p.discard(hand, tile)
+			value := p.discard(hand, tile, false)
 			if value.score > best.score {
 				best = value
 			}
@@ -855,7 +1028,7 @@ func (p *policy) bestDiscard(hand *handState) policyValue {
 }
 
 func (p *policy) kong(hand *handState, action policyAction) float64 {
-	value := p.evaluate(hand)
+	value := p.evaluate(hand, false)
 	refundRisk := arenaClamp((float64(p.position.wall)+8.0)/(5+9*float64(value.distance)), 0.10, 1.0)
 	var payments float64
 	switch action.kind {

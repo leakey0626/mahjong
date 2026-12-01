@@ -8,20 +8,25 @@ type defenseDiscard struct {
 }
 
 type defenseOpponent struct {
-	won            bool
-	dingque        int
-	meldTiles      []int
-	discards       []defenseDiscard
-	kongs          int
-	concealedKongs int
+	won               bool
+	dingque           int
+	meldTiles         []int
+	discards          []defenseDiscard
+	kongs             int
+	concealedKongs    int
+	knownSingleton    int
+	knownWaitPoints   float64
+	knownSingletonSet bool
 }
 
 type defenseContext struct {
-	visible   arenaCounts
-	seat      int
-	wall      int
-	turn      int
-	opponents [4]defenseOpponent
+	visible           arenaCounts
+	exchangeRetained  arenaCounts
+	exchangeRecipient int
+	seat              int
+	wall              int
+	turn              int
+	opponents         [4]defenseOpponent
 }
 
 type defenseRiskValue struct {
@@ -36,6 +41,12 @@ func defenseProgress(ctx *defenseContext) float64 {
 func defenseReady(ctx *defenseContext, seat int) float64 {
 	opponent := &ctx.opponents[seat]
 	if seat == ctx.seat || opponent.won || opponent.dingque < 0 {
+		return 0
+	}
+	if opponent.knownSingletonSet {
+		if opponent.knownWaitPoints > 0 {
+			return 1
+		}
 		return 0
 	}
 	nonDingque := 0
@@ -59,11 +70,21 @@ func defenseRiskOf(ctx *defenseContext, seat, tile int) defenseRiskValue {
 	if seat == ctx.seat || opponent.won || opponent.dingque < 0 || suit == opponent.dingque {
 		return defenseRiskValue{}
 	}
+	if opponent.knownSingletonSet {
+		if tile == opponent.knownSingleton && opponent.knownWaitPoints > 0 {
+			return defenseRiskValue{probability: 1, points: opponent.knownWaitPoints}
+		}
+		return defenseRiskValue{}
+	}
 
 	rank := tile % 9
 	melds := len(opponent.meldTiles)
 	remaining := func(target int) int {
-		return arenaClampInt(4-ctx.visible[target], 0, 4)
+		retained := 0
+		if seat != ctx.exchangeRecipient {
+			retained = ctx.exchangeRetained[target]
+		}
+		return arenaClampInt(4-ctx.visible[target]-retained, 0, 4)
 	}
 	same := remaining(tile)
 	var latestSuitDiscard [9]int
