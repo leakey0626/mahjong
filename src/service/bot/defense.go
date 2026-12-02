@@ -19,6 +19,11 @@ type defenseOpponent struct {
 	knownSingletonSet bool
 }
 
+type defenseSuitRead struct {
+	retention float64
+	flush     float64
+}
+
 type defenseContext struct {
 	visible           arenaCounts
 	exchangeRetained  arenaCounts
@@ -27,6 +32,9 @@ type defenseContext struct {
 	wall              int
 	turn              int
 	opponents         [4]defenseOpponent
+	suits             [4][3]defenseSuitRead
+	tripletChance     [4]float64
+	readStrength      float64
 }
 
 type defenseRiskValue struct {
@@ -36,6 +44,81 @@ type defenseRiskValue struct {
 
 func defenseProgress(ctx *defenseContext) float64 {
 	return (55.0 - arenaClamp(float64(ctx.wall), 0, 55)) / 55.0
+}
+
+func defenseInferSuits(ctx *defenseContext) {
+	ctx.suits = [4][3]defenseSuitRead{}
+	ctx.tripletChance = [4]float64{}
+	var voidCounts [3]int
+	for seat := 0; seat < 4; seat++ {
+		player := &ctx.opponents[seat]
+		if !player.won && player.dingque >= 0 {
+			voidCounts[player.dingque]++
+		}
+	}
+	tripletPrior := [5]float64{0, 0.04, 0.14, 0.36, 1.0}
+	for seat := 0; seat < 4; seat++ {
+		player := &ctx.opponents[seat]
+		if seat == ctx.seat || player.won || player.dingque < 0 {
+			continue
+		}
+		var melds [3]int
+		var discards [3]int
+		var recent [3]int
+		recentDiscards := 0
+		for index := len(player.discards) - 1; index >= 0; index-- {
+			suit := player.discards[index].tile / 9
+			if suit == player.dingque {
+				continue
+			}
+			discards[suit]++
+			if recentDiscards < 4 {
+				recent[suit]++
+				recentDiscards++
+			}
+		}
+		for _, tile := range player.meldTiles {
+			if tile >= 0 {
+				melds[tile/9]++
+			}
+		}
+		meldCount := len(player.meldTiles)
+		ctx.tripletChance[seat] = tripletPrior[meldCount]
+		for suit := 0; suit < 3; suit++ {
+			if suit == player.dingque {
+				continue
+			}
+			other := 3 - suit - player.dingque
+			suitDiscards := discards[suit]
+			otherDiscards := discards[other]
+			river := float64(otherDiscards-suitDiscards) / (3.0 + float64(suitDiscards) + float64(otherDiscards))
+			recentRiver := float64(recent[other]-recent[suit]) / (2.0 + float64(recentDiscards))
+			meldBias := float64(melds[suit]-melds[other]) / (2.0 + float64(meldCount))
+			demand := 0.48*river + 0.20*recentRiver + 0.56*meldBias
+			supply := math.Min(1, 0.5*float64(voidCounts[suit]))
+			read := &ctx.suits[seat][suit]
+			read.retention = arenaClamp(demand+0.20*supply*max(0, demand), -0.6, 1.0)
+			if melds[suit] != meldCount {
+				continue
+			}
+			unseenSuit := 0
+			for tile := 9 * suit; tile < 9*(suit+1); tile++ {
+				heldElsewhere := 0
+				if seat != ctx.exchangeRecipient {
+					heldElsewhere = ctx.exchangeRetained[tile]
+				}
+				unseenSuit += max(0, 4-ctx.visible[tile]-heldElsewhere)
+			}
+			if unseenSuit < 13-3*meldCount {
+				continue
+			}
+			evidence := math.Min(1, 0.25*float64(max(0, otherDiscards+meldCount-1)))
+			push := 0.04 + 0.115*float64(meldCount) + 0.11*float64(max(0, otherDiscards-1)) +
+				0.18*supply*evidence + 0.13*max(0, read.retention)
+			discardsAgainst := 1 + 0.18*float64(suitDiscards) + 0.32*float64(recent[suit])
+			read.flush = math.Min(0.90, push/discardsAgainst)
+		}
+	}
 }
 
 func defenseReady(ctx *defenseContext, seat int) float64 {
@@ -65,6 +148,10 @@ func defenseReady(ctx *defenseContext, seat int) float64 {
 }
 
 func defenseRiskOf(ctx *defenseContext, seat, tile int) defenseRiskValue {
+	return defenseRiskCapped(ctx, seat, tile, 32.0)
+}
+
+func defenseRiskCapped(ctx *defenseContext, seat, tile int, pointCap float64) defenseRiskValue {
 	opponent := &ctx.opponents[seat]
 	suit := tile / 9
 	if seat == ctx.seat || opponent.won || opponent.dingque < 0 || suit == opponent.dingque {
@@ -180,13 +267,21 @@ func defenseRiskOf(ctx *defenseContext, seat, tile int) defenseRiskValue {
 		flushChance = arenaClamp(0.09+0.13*float64(max(0, otherSuit-1))-
 			0.035*float64(sameSuit)+0.075*float64(matchingMelds), 0.02, 0.85)
 	}
+	tripletFactor := 1.0
+	if ctx.readStrength > 0 {
+		read := ctx.suits[seat][suit]
+		strength := math.Min(1.0, ctx.readStrength)
+		probability *= 1 + strength*(0.30*read.retention+0.12*read.flush)
+		flushChance += strength * (read.flush - flushChance)
+		tripletFactor += strength * 0.38 * ctx.tripletChance[seat]
+	}
 	closed := melds == opponent.concealedKongs
 	rootMultiplier := math.Ldexp(1.0, min(3, opponent.kongs))
 	ordinary := 1.15 + 0.14*float64(melds)
 	if closed {
 		ordinary = 2.0
 	}
-	points := math.Min(32.0, ordinary*(1+3*flushChance)*rootMultiplier)
+	points := math.Min(pointCap, ordinary*(1+3*flushChance)*rootMultiplier*tripletFactor)
 	return defenseRiskValue{probability: arenaClamp(probability, 0.0, 0.27), points: points}
 }
 

@@ -126,6 +126,17 @@ func policyPositionFrom(observation Observation, task policyTask) (policyPositio
 		}
 	}
 
+	if task == policyTaskTurn && position.drawn < 0 && position.afterKong == 0 &&
+		len(observation.OwnMelds) > 0 && len(history) > 0 {
+		meld := observation.OwnMelds[len(observation.OwnMelds)-1]
+		discard := history[len(history)-1]
+		if meld.Kind == constant.MeldKindPong && len(meld.Tiles) > 0 &&
+			meld.FromSeat == discard.Seat && discard.Seat != position.seat &&
+			meld.Tiles[0] == discard.Tile && int(discard.TurnSeq)+1 == position.turn {
+			position.afterPong = 1
+		}
+	}
+
 	for seat := 0; seat < constant.SeatCount; seat++ {
 		player := policyPlayer{
 			won:            arenaIntOf(observation.Won[seat]),

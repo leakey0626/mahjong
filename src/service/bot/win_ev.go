@@ -6,6 +6,7 @@ type arenaWinWait struct {
 	copies        float64
 	ronMultiplier float64
 	releaseWeight float64
+	ronOffer      float64
 }
 
 type arenaWinChoice struct {
@@ -18,6 +19,7 @@ type arenaWinChoice struct {
 	unseenTiles         int
 	opponentsBeforeDraw int
 	settlementPayout    float64
+	allowRonAfterPass   bool
 }
 
 func takeOfferedRon(choice arenaWinChoice, waits []arenaWinWait) bool {
@@ -42,7 +44,11 @@ func takeOfferedRon(choice arenaWinChoice, waits []arenaWinWait) bool {
 		wait := waits[index]
 		copies += wait.copies
 		drawPoints += wait.copies * wait.ronMultiplier
-		discardOffer[index] = 0.58 * wait.copies * arenaClamp(wait.releaseWeight, 0.4, 1.9) / unseen
+		if wait.ronOffer >= 0 {
+			discardOffer[index] = wait.ronOffer
+		} else {
+			discardOffer[index] = 0.58 * wait.copies * arenaClamp(wait.releaseWeight, 0.4, 1.9) / unseen
+		}
 		offerMass += discardOffer[index]
 	}
 	if copies < 2 {
@@ -65,6 +71,10 @@ func takeOfferedRon(choice arenaWinChoice, waits []arenaWinWait) bool {
 		}
 	}
 
+	passLock := 1
+	if choice.allowRonAfterPass {
+		passLock = 0
+	}
 	for draws := 1; draws <= horizon; draws++ {
 		var current [4][4][2]float64
 		ready := math.Min(0.92, initialReady+0.025*float64(horizon-draws))
@@ -90,12 +100,12 @@ func takeOfferedRon(choice arenaWinChoice, waits []arenaWinWait) bool {
 					next = 0
 					nextAfterWin = 0
 				}
-				for locked := 0; locked <= 1; locked++ {
+				for locked := 0; locked <= passLock; locked++ {
 					afterRetirement := previous[opponents-1][nextAfterWin][locked]
 					afterDiscard := previous[opponents][next][locked]
 					continuation := afterDiscard
 					if locked == 0 {
-						afterPass := previous[opponents][next][1]
+						afterPass := previous[opponents][next][passLock]
 						for index := 0; index < waitCount; index++ {
 							take := math.Max(waits[index].ronMultiplier, afterPass)
 							continuation += releaseScale * discardOffer[index] * (take - afterDiscard)
@@ -115,6 +125,6 @@ func takeOfferedRon(choice arenaWinChoice, waits []arenaWinWait) bool {
 	if beforeDraw == 0 {
 		nextActor = 0
 	}
-	continuation := previous[active][nextActor][1]
+	continuation := previous[active][nextActor][passLock]
 	return choice.aggressiveness*continuation < choice.offer+0.20+0.05*choice.offer
 }

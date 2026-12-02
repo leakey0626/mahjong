@@ -174,7 +174,7 @@ func (p *policy) receiverValue(hand handState, action policyAction) float64 {
 	best := policyWorst
 	for suit := 0; suit < 3; suit++ {
 		hand.setVoid(suit)
-		best = max(best, p.opening(&hand)+0.42*p.exchangeRoutes(&hand))
+		best = max(best, p.opening(&hand, nil)+0.42*p.exchangeRoutes(&hand))
 	}
 	return best
 }
@@ -285,7 +285,7 @@ func (p *policy) exchangePlayout(hand handState, sample *policyExchangeSample) f
 	best := policyWorst
 	for suit := 0; suit < 3; suit++ {
 		hand.setVoid(suit)
-		value := p.opening(&hand) + 0.09*math.Log1p(float64(p.openingCopies(&hand, &apparent, nil)))
+		value := p.opening(&hand, &apparent) + 0.09*math.Log1p(float64(p.openingCopies(&hand, &apparent, nil)))
 		if value > best {
 			best = value
 			voidSuit = suit
@@ -387,6 +387,13 @@ func (p *policy) exchange(actions []policyAction) int {
 		}
 		seen[key] = true
 		keep := p.exchangeKeep(action)
+		var keptPairs [3]float64
+		if p.weights[weightExchangePairs] > 0 {
+			flexibility := [5]float64{0, 0, 1.0, 0.65, 1.15}
+			for tile := 0; tile < 27; tile++ {
+				keptPairs[tile/9] += flexibility[keep.tiles[tile]]
+			}
+		}
 		sum := 0.0
 		for sampleIndex := range samples {
 			sample := &samples[sampleIndex]
@@ -394,14 +401,27 @@ func (p *policy) exchange(actions []policyAction) int {
 			for _, tile := range sample.received {
 				next.change(tile, 1)
 			}
+			var openingStock arenaCounts
+			scoreOpeningRoutes := p.weights[weightOpeningRoutes] > 0
+			if scoreOpeningRoutes {
+				for tile := 0; tile < 27; tile++ {
+					openingStock[tile] = 4 - next.tiles[tile]
+				}
+			}
 			afterExchange := policyWorst
 			routes := 0.0
 			triplets := 0.0
+			pairValue := 0.0
 			for suit := 0; suit < 3; suit++ {
 				next.setVoid(suit)
-				quality := p.opening(&next)
+				var stockArg *arenaCounts
+				if scoreOpeningRoutes {
+					stockArg = &openingStock
+				}
+				quality := p.opening(&next, stockArg)
 				if quality > afterExchange {
 					afterExchange = quality
+					pairValue = keptPairs[(suit+1)%3] + keptPairs[(suit+2)%3]
 					if p.weights[weightExchangeRoute] != 0 {
 						routes = p.exchangeRoutes(&next)
 					}
@@ -420,7 +440,8 @@ func (p *policy) exchange(actions []policyAction) int {
 					}
 				}
 			}
-			reward := afterExchange + p.weights[weightExchangeRoute]*routes + p.weights[weightTripletOpen]*triplets
+			reward := afterExchange + p.weights[weightExchangeRoute]*routes + p.weights[weightTripletOpen]*triplets +
+				p.weights[weightExchangePairs]*pairValue
 			if forecastReceiver {
 				sum += reward - p.weights[weightExchangeReceiver]*p.receiverValue(sample.receiverKeep, action)
 			} else {

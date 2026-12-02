@@ -60,6 +60,42 @@ const (
 	weightEVModel
 	weightEVExposureEdge
 	weightTerminalPoints
+	weightEarlyPongTempo
+	weightEarlyPongKong
+	weightEarlyPongFanGate
+	weightEarlyPongClosedGuard
+	weightFan3Wait
+	weightExchangePairs
+	weightKongTempo
+	weightReadThreat
+	weightReadWall
+	weightReadRelease
+	weightOpeningRoutes
+	weightRouteLookahead
+	weightRouteActions
+	weightPongFollowup
+	weightKongReceipts
+	weightWaitReceipts
+	weightReadStock
+	weightValueCandidates
+	weightReadAvoidance
+	weightValueCandidateGuard
+	weightAllowRonAfterPass
+	weightSelfDrawMaxMultiplier
+	weightSelfDrawMinWall
+	weightSelfDrawMargin
+	weightSelfDrawRead
+	weightSettlementModel
+	weightSettlementScale
+	weightSettlementDiscount
+	weightPassThreatMargin
+	weightKongEdge
+	weightKongLinear
+	weightKongReplacement
+	weightKongRob
+	weightDefenseFuture
+	weightDefenseHighFan
+	weightThreatPosture
 	weightCount
 )
 
@@ -102,6 +138,7 @@ type policyPosition struct {
 	specialClaim     int
 	exchangeOffset   int
 	exchangeRetained arenaCounts
+	afterPong        int
 }
 
 type policyAcceptance struct {
@@ -109,6 +146,7 @@ type policyAcceptance struct {
 	copies     float64
 	fan        float64
 	payout     float64
+	fan3Copies float64
 	winRate    float64
 	pointsRate float64
 }
@@ -126,6 +164,73 @@ type policyNetPlan struct {
 	riskTile int
 	ordinary policyValue
 	hand     handState
+}
+
+type policyRouteValue struct {
+	points   float64
+	majorWin float64
+}
+
+type policyUpgradePattern int
+
+const (
+	upgradePatternReady policyUpgradePattern = iota
+	upgradePatternFlush
+	upgradePatternTriplets
+	upgradePatternSevenPairs
+)
+
+type policyUpgradeRoute struct {
+	pattern policyUpgradePattern
+	suit    int
+}
+
+func (route policyUpgradeRoute) accepts(tile int) bool {
+	return route.suit < 0 || tile/9 == route.suit
+}
+
+func (route policyUpgradeRoute) complete(hand *handState) bool {
+	switch route.pattern {
+	case upgradePatternReady:
+		return true
+	case upgradePatternFlush:
+		return hand.codes[(route.suit+1)%3] == 0 && hand.codes[(route.suit+2)%3] == 0
+	case upgradePatternSevenPairs:
+		return hand.melds == 0 && hand.pairs == 7
+	default:
+		pairs := 0
+		for tile := 0; tile < 27; tile++ {
+			count := hand.tiles[tile]
+			if count == 2 {
+				pairs++
+			}
+			if count != 0 && count != 2 && count != 3 {
+				return false
+			}
+		}
+		return pairs == 1
+	}
+}
+
+type policyOpportunityChoices struct {
+	indices    [2]int
+	priorities [2]float64
+}
+
+func newPolicyOpportunityChoices() policyOpportunityChoices {
+	return policyOpportunityChoices{
+		indices:    [2]int{-1, -1},
+		priorities: [2]float64{policyWorst, policyWorst},
+	}
+}
+
+func (choices *policyOpportunityChoices) consider(index int, ranks [2]float64) {
+	for rank := 0; rank < 2; rank++ {
+		if ranks[rank] > choices.priorities[rank] {
+			choices.indices[rank] = index
+			choices.priorities[rank] = ranks[rank]
+		}
+	}
 }
 
 type policyExchangeSample struct {

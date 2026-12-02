@@ -44,8 +44,8 @@ func TestSystemBotDeciderClaimStyle(t *testing.T) {
 		botID int64
 		want  [2]constant.ClaimKind
 	}{
-		{"团子", botprofile.BotIDTuanzi, [2]constant.ClaimKind{pass, pass}},
-		{"噜噜", botprofile.BotIDLulu, [2]constant.ClaimKind{pass, pass}},
+		{"团子", botprofile.BotIDTuanzi, [2]constant.ClaimKind{pass, pong}},
+		{"噜噜", botprofile.BotIDLulu, [2]constant.ClaimKind{pass, pong}},
 		{"猫咪", botprofile.BotIDCat, [2]constant.ClaimKind{pass, pong}},
 		{"小猪", botprofile.BotIDPig, [2]constant.ClaimKind{pass, pong}},
 		{"鹅", botprofile.BotIDGoose, [2]constant.ClaimKind{pong, pong}},
@@ -117,7 +117,7 @@ func TestHandBuildingDeciderValuesGoldenHook(t *testing.T) {
 
 	observation.Melds[0][0].Kind = constant.MeldKindKongConcealed
 	decision, err = decider.Decide(context.Background(), observation)
-	if err != nil || decision.ClaimKind != constant.ClaimKindPass {
-		t.Fatalf("claim with two exposed melds and a concealed kong = %+v, %v, want pass", decision, err)
+	if err != nil || decision.ClaimKind != constant.ClaimKindPong {
+		t.Fatalf("claim with two exposed melds and a concealed kong = %+v, %v, want pong", decision, err)
 	}
 }

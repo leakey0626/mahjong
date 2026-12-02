@@ -16,17 +16,17 @@ type systemBotDecider struct {
 
 func newSystemBotDecider(balanced *bot.Engine) *systemBotDecider {
 	handBuilding := bot.DefaultConfig()
-	handBuilding.Fan = 1.02
-	handBuilding.Pure = 1.33
+	handBuilding.Fan = 1.19
+	handBuilding.Pure = 2.40
 	handBuilding.Pairs = 1.10
-	handBuilding.TripletFollow = 1.25
+	handBuilding.TripletFollow = 1.65
 
 	fastAttack := bot.DefaultConfig()
-	fastAttack.Distance = 1.50
-	fastAttack.Acceptance = 0.72
+	fastAttack.Distance = 1.36
+	fastAttack.Acceptance = 0.68
 	fastAttack.Pong = 0.24
-	fastAttack.Kong = 1.30
-	fastAttack.Pure = 0.85
+	fastAttack.Kong = 0.74
+	fastAttack.Pure = 1.92
 
 	return &systemBotDecider{
 		balanced:     balanced,
