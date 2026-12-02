@@ -79,7 +79,6 @@ type Actor struct {
 	pendingSettlements map[string]*pendingSettlement
 	lastSeenSeq        map[int64]int64
 	finalViews         map[int64]*value.TableView
-	avatarGiftReadyAt  map[int64]time.Time
 	seatReservations   map[int]*seatReservation
 }
 
@@ -522,7 +521,6 @@ func (a *Actor) project(_ context.Context, viewerId int64, sinceSeq int64, now i
 		a.avatarEventsSince(sinceSeq),
 		spectatorSeat...,
 	)
-	view.AvatarGiftCooldownMS = a.avatarGiftCooldownMS(viewerId)
 	if view.MySeat >= 0 && viewerId < constant.BotUserIDBase {
 		a.lastSeenSeq[viewerId] = view.Seq
 	}

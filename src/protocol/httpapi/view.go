@@ -31,8 +31,6 @@ type TableViewDTO struct {
 	Config         *TableConfigDTO `json:"config"`
 	MyCoins        *int64          `json:"my_coins,omitempty"`
 	Events         []EventDTO      `json:"events"`
-
-	AvatarGiftCooldownMS int64 `json:"avatar_gift_cooldown_ms"`
 }
 
 // PreHandViewDTO 是发牌前的公开掷骰状态。

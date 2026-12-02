@@ -10,7 +10,7 @@ import (
 	"mahjong/src/kit/status_code"
 )
 
-func TestAvatarInteractionGiftCooldownAndExpiry(t *testing.T) {
+func TestAvatarInteractionGiftConsecutiveSends(t *testing.T) {
 	env := newTestEnv(t)
 	env.deps.NowTime = func() time.Time { return time.Unix(env.clock.Load(), 250*int64(time.Millisecond)) }
 	manager := startManager(t, env, 0)
@@ -26,15 +26,11 @@ func TestAvatarInteractionGiftCooldownAndExpiry(t *testing.T) {
 	initial := viewManager(t, manager, 100, created.TableId)
 	sent, err := submitManager(t, manager, 100, created.TableId, 1, egg)
 	requireNoError(t, err)
-	if sent.View.AvatarGiftCooldownMS != 5000 || eventCount(sent.View.Events, constant.EventKindAvatarInteraction) != 1 {
+	if eventCount(sent.View.Events, constant.EventKindAvatarInteraction) != 1 {
 		t.Fatalf("unexpected gift response: %+v", sent.View)
 	}
-	spectator := viewManager(t, manager, 400, created.TableId)
-	if spectator.AvatarGiftCooldownMS != 0 {
-		t.Fatalf("spectator inherited the sender cooldown: %+v", spectator)
-	}
 	var broadcast *value.AvatarInteractionEvent
-	for _, event := range spectator.Events {
+	for _, event := range viewManager(t, manager, 400, created.TableId).Events {
 		if event.Seq > initial.Seq && event.Kind == constant.EventKindAvatarInteraction {
 			broadcast, _ = event.Payload.(*value.AvatarInteractionEvent)
 		}
@@ -49,16 +45,18 @@ func TestAvatarInteractionGiftCooldownAndExpiry(t *testing.T) {
 		t.Fatalf("replaying a gift emitted more events: %+v", view.Events)
 	}
 
-	env.clock.Add(4)
 	flower := &value.AvatarInteractionCommand{InteractionKind: "flower", TargetUserId: 300}
-	blocked, err := submitManager(t, manager, 100, created.TableId, 2, flower)
-	requireCode(t, err, status_code.TooManyRequests)
-	if blocked.View.AvatarGiftCooldownMS != 1000 || eventCount(viewManager(t, manager, 200, created.TableId).Events, constant.EventKindAvatarInteraction) != 0 {
-		t.Fatalf("expired gift was replayed or shared cooldown was lost: %+v", blocked.View)
-	}
-	env.clock.Add(1)
-	_, err = submitManager(t, manager, 100, created.TableId, 3, flower)
+	consecutive, err := submitManager(t, manager, 100, created.TableId, 2, flower)
 	requireNoError(t, err)
+	var latest *value.AvatarInteractionEvent
+	for _, event := range consecutive.View.Events {
+		if interaction, ok := event.Payload.(*value.AvatarInteractionEvent); ok && interaction.InteractionKind == "flower" {
+			latest = interaction
+		}
+	}
+	if latest == nil || latest.SourceUserId != 100 || latest.TargetUserId != 300 {
+		t.Fatalf("consecutive gift was throttled: %+v", consecutive.View.Events)
+	}
 }
 
 func TestAvatarQuickReplyDoesNotAdvanceHandState(t *testing.T) {

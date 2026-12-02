@@ -10,10 +10,7 @@ import (
 	"mahjong/src/kit/status_code"
 )
 
-const (
-	avatarGiftCooldown  = 5 * time.Second
-	avatarEventLifetime = 4 * time.Second
-)
+const avatarEventLifetime = 4 * time.Second
 
 var quickReplies = map[string][]string{
 	"greet":     {"很高兴见到你！", "祝福你。"},
@@ -51,18 +48,6 @@ func (a *Actor) handleAvatarInteraction(userId int64, payload *value.AvatarInter
 		if err != nil {
 			return err
 		}
-		if now.Before(a.avatarGiftReadyAt[userId]) {
-			return status_code.TooManyRequests.ToError("avatar gift is on cooldown")
-		}
-		for sender, readyAt := range a.avatarGiftReadyAt {
-			if !now.Before(readyAt) {
-				delete(a.avatarGiftReadyAt, sender)
-			}
-		}
-		if a.avatarGiftReadyAt == nil {
-			a.avatarGiftReadyAt = make(map[int64]time.Time)
-		}
-		a.avatarGiftReadyAt[userId] = now.Add(avatarGiftCooldown)
 		event.TargetUserId = payload.TargetUserId
 		a.projector.usersMu.RLock()
 		event.SourceNickname, _ = a.projector.identity(userId, source.IsBot, a.projector.users)
@@ -88,8 +73,4 @@ func (a *Actor) avatarEventsSince(sinceSeq int64) []value.Event {
 		interaction, ok := event.Payload.(*value.AvatarInteractionEvent)
 		return ok && interaction.OccurredAtMS <= cutoff
 	})
-}
-
-func (a *Actor) avatarGiftCooldownMS(viewerId int64) int64 {
-	return max(0, a.avatarGiftReadyAt[viewerId].Sub(a.deps.NowTime()).Milliseconds())
 }

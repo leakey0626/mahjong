@@ -25,8 +25,6 @@ type TableView struct {
 	Config         *entity.TableConfig
 	MyCoins        *int64
 	Events         []Event
-
-	AvatarGiftCooldownMS int64
 }
 
 // PreHandView 是发牌前的公开掷骰状态。

@@ -29,8 +29,6 @@ func ToTableView(view *value.TableView) *httpapi.TableViewDTO {
 		Config:         toTableConfigDTO(view.Config),
 		MyCoins:        view.MyCoins,
 		Events:         make([]httpapi.EventDTO, 0, len(view.Events)),
-
-		AvatarGiftCooldownMS: view.AvatarGiftCooldownMS,
 	}
 	for _, seat := range view.Seats {
 		result.Seats = append(result.Seats, httpapi.SeatViewDTO{

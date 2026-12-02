@@ -238,8 +238,8 @@
 - 数字桌号从 1 递增，同一数据库重启后续号。重启前的牌桌会失效。
 - `GET /view` 可附 `spectatorSeat=auto` 或座位号 `0–3`。`auto` 和已空出的座位会随机选一个在座玩家。观战端用返回的 `spectator_seat_index` 继续轮询以锁定视角，切换时传入目标座位。`hand.my_tiles` 提供当前视角的手牌。操作选项、操作倒计时和换牌明细仅属于在座本人。
 - 掷骰时 `prehand.rolling` 表示骰子正在转动。`animation_remaining_ms` 是当前转动或结果停留的剩余毫秒数。收桌期间视图可带 `table_closing`，完成后返回 `table_ended`。
-- `POST /commands` 的 `kind=13` 接收 `interaction_kind`。快捷回复用 `greet`、`thanks`、`goodbye`、`praise`、`wow`、`mistake`、`advice`、`criticism` 或 `threat`。砸蛋和送花用 `egg` 或 `flower`，并提供另一座位玩家的 `target_user_id`。每个发送者的两种礼物共用 5 秒冷却。
-- 互动通过 `kind=8` 事件发给桌内观察者，保留 4 秒。载荷包括 `interaction_kind`、`source_user_id`、`target_user_id` 和 `occurred_at_ms`，快捷回复另带 `text`。视图的 `avatar_gift_cooldown_ms` 提供当前查看者剩余冷却时间。
+- `POST /commands` 的 `kind=13` 接收 `interaction_kind`。快捷回复用 `greet`、`thanks`、`goodbye`、`praise`、`wow`、`mistake`、`advice`、`criticism` 或 `threat`。砸蛋和送花用 `egg` 或 `flower`，并提供另一座位玩家的 `target_user_id`。两种礼物可连续发送，没有冷却。
+- 互动通过 `kind=8` 事件发给桌内观察者，保留 4 秒。载荷包括 `interaction_kind`、`source_user_id`、`target_user_id` 和 `occurred_at_ms`，快捷回复另带 `text`。
 
 ### GET /ledger
 
