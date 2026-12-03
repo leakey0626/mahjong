@@ -35,6 +35,7 @@ type Deps struct {
 	Rules       rule.Engine
 	BotDecider  bot.Decider
 	HintDecider bot.Decider
+	HintBudget  time.Duration
 	BotAdvanced bool
 	BotProfiles *botprofile.Store
 	LoadUsers   func(ctx context.Context, userIds []int64) (map[int64]*entity.User, value.Error)
@@ -54,6 +55,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.TickInterval <= 0 {
 		d.TickInterval = 250 * time.Millisecond
+	}
+	if d.HintBudget <= 0 {
+		d.HintBudget = defaultActionHintBudget
 	}
 	if d.BotDelay == nil {
 		d.BotDelay = func() time.Duration {

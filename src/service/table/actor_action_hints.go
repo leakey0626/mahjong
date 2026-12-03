@@ -11,7 +11,10 @@ import (
 	"mahjong/src/service/hand"
 )
 
-const actionHintBudget = 250 * time.Millisecond
+// defaultActionHintBudget 是真人打法提示的默认决策预算。提示只接受预算内
+// 完成的完整计算：ctx 一旦到期，引擎会回退到被截断的粗算结果，这类结果
+// 在 launchActionHint 中会被整体丢弃。
+const defaultActionHintBudget = 2 * time.Second
 
 type actionHintKey struct {
 	handId          string
@@ -140,8 +143,14 @@ func (a *Actor) launchActionHint(ctx context.Context, current *entity.Hand, seat
 	go func() {
 		defer cancel()
 		event := internalEvent{kind: internalKindActionHint, seat: seat, hint: turn}
-		decideCtx, decideCancel := context.WithTimeout(hintCtx, actionHintBudget)
+		decideCtx, decideCancel := context.WithTimeout(hintCtx, a.deps.HintBudget)
 		event.decision, event.err = decideBot(decideCtx, decider, observation)
+		// 引擎只在部分搜索环节检查 ctx，到期后可能仍返回一个"合法但被截断"
+		// 的决策。这里以 ctx 状态为准：只要预算到期，整条建议作废。
+		if ctxErr := decideCtx.Err(); ctxErr != nil {
+			event.decision = bot.Decision{}
+			event.err = ctxErr
+		}
 		decideCancel()
 		select {
 		case a.internals <- event:

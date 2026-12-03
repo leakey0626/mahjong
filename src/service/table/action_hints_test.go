@@ -428,3 +428,29 @@ func TestActionHintClearedWhenTableCloses(t *testing.T) {
 		}
 	}
 }
+
+func TestActionHintDroppedWhenDecisionExceedsBudget(t *testing.T) {
+	expired := make(chan struct{}, 1)
+	script := &hintScript{decide: func(ctx context.Context, observation bot.Observation) (bot.Decision, error) {
+		<-ctx.Done()
+		select {
+		case expired <- struct{}{}:
+		default:
+		}
+		// 模拟引擎在 ctx 到期后仍返回一个看似合法的粗算决策：提示必须整条丢弃。
+		return defaultHintDecision(observation)
+	}}
+	wall := claimRiggedWall(t, claimHands(t, claimPongDealerHand, claimPongSeatHand, claimTongHandA, claimTongHandB), claimTile(constant.SuitTiao, 9), claimTile(constant.SuitTiao, 9))
+	env := newSichuanHintEnv(t, wall, script)
+	env.deps.HintBudget = 20 * time.Millisecond
+	actor, _ := env.newActor(100, 0)
+	startHumanClaimHand(t, actor)
+
+	select {
+	case <-expired:
+	case <-time.After(2 * time.Second):
+		t.Fatal("hint decision did not hit its budget")
+	}
+	time.Sleep(50 * time.Millisecond)
+	expectNoActionHint(t, actor, 100)
+}
