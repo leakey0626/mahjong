@@ -57,7 +57,7 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.BotDelay == nil {
 		d.BotDelay = func() time.Duration {
-			return 500*time.Millisecond + time.Duration(randv2.IntN(1501))*time.Millisecond
+			return 500*time.Millisecond + time.Duration(randv2.IntN(501))*time.Millisecond
 		}
 	}
 	if d.DiceHold == nil {
