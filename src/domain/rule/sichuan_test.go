@@ -203,8 +203,8 @@ func TestValidateDingqueAndDiscard(t *testing.T) {
 	if err := engine.ValidateDiscard(table, hand, 0, entity.Tile{Suit: constant.SuitNone, Rank: 1}); err == nil || err.Code() != status_code.ParamInvalid {
 		t.Fatalf("invalid tile should be rejected: %v", err)
 	}
-	if err := engine.ValidateDiscard(table, hand, 0, testTile(constant.SuitWan, 1)); err == nil || err.Code() != status_code.ActionNotAllowed {
-		t.Fatalf("non-dingque discard should be rejected: %v", err)
+	if err := engine.ValidateDiscard(table, hand, 0, testTile(constant.SuitWan, 1)); err != nil {
+		t.Fatalf("non-dingque discard rejected: %v", err)
 	}
 	player.Tiles = append(player.Tiles, testTile(constant.SuitTong, 5))
 	if err := engine.ValidateDiscard(table, hand, 0, testTile(constant.SuitTong, 5)); err != nil {

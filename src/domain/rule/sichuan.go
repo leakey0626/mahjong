@@ -44,27 +44,13 @@ func (s *Sichuan) ValidateDingque(_ *entity.Table, _ *entity.Hand, _ int, suit c
 	return nil
 }
 
-// ValidateDiscard 校验牌面合法，且手中仍有定缺牌时只能打定缺花色。
+// ValidateDiscard 校验牌面合法且座位存在。
 func (s *Sichuan) ValidateDiscard(_ *entity.Table, hand *entity.Hand, seat int, tile entity.Tile) value.Error {
 	if !tile.Valid() {
 		return status_code.ParamInvalid.ToError("invalid discard tile")
 	}
-	player := hand.PlayerAt(seat)
-	if player == nil {
+	if hand.PlayerAt(seat) == nil {
 		return status_code.SeatNotFound.ToError("seat not found in hand")
-	}
-	if !player.HasDingque {
-		return nil
-	}
-	hasDingqueTile := false
-	for _, current := range player.Tiles {
-		if current.Suit == player.DingqueSuit {
-			hasDingqueTile = true
-			break
-		}
-	}
-	if hasDingqueTile && tile.Suit != player.DingqueSuit {
-		return status_code.ActionNotAllowed.ToError("must discard dingque suit first")
 	}
 	return nil
 }
