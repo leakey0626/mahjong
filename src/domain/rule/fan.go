@@ -34,7 +34,7 @@ func sevenPairsCandidate(roots int, sameSuit bool) fanCandidate {
 	case sameSuit && roots > 0:
 		return fanCandidate{name: "清龙七对", fan: 6, sevenPairs: true}
 	case roots > 0:
-		return fanCandidate{name: "龙七对", fan: 5, sevenPairs: true}
+		return fanCandidate{name: "龙七对", fan: 4, sevenPairs: true}
 	case sameSuit:
 		return fanCandidate{name: "清七对", fan: 5, sevenPairs: true}
 	default:

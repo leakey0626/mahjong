@@ -265,13 +265,13 @@ func TestEvaluateFanPatterns(t *testing.T) {
 		{
 			name:        "long qi dui",
 			concealed:   "11w22w33w44t55t7777t",
-			wantTotal:   6,
+			wantTotal:   5,
 			wantPattern: "龙七对",
 		},
 		{
 			name:        "long qi dui with extra root",
 			concealed:   "11w22w33w5555t7777t",
-			wantTotal:   6,
+			wantTotal:   5,
 			wantPattern: "龙七对",
 		},
 		{

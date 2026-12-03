@@ -34,6 +34,11 @@ func TestArenaBaseFan(t *testing.T) {
 			wantFan:   4,
 		},
 		{
+			name:      "mixed seven pairs with root",
+			concealed: arenaCountsOf(0, 0, 1, 1, 2, 2, 12, 12, 13, 13, 15, 15, 15, 15),
+			wantFan:   5,
+		},
+		{
 			name:      "pure seven pairs",
 			concealed: arenaCountsOf(0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6),
 			wantFan:   6,

@@ -43,18 +43,14 @@ func arenaBaseFan(concealed, meldTiles arenaCounts, openMelds, exposedMelds int)
 	}
 	shapeFan := 1 + 2*arenaIntOf(pureSuit) + arenaIntOf(allTriplets) + roots
 	if sevenPairs {
-		dragonPairs := roots > 0
-		var pairFan int
-		if pureSuit {
-			if dragonPairs {
-				pairFan = 6
-			} else {
-				pairFan = 5
-			}
-		} else if dragonPairs {
+		pairFan := 3
+		switch {
+		case pureSuit && roots > 0:
+			pairFan = 6
+		case roots > 0:
+			pairFan = 4
+		case pureSuit:
 			pairFan = 5
-		} else {
-			pairFan = 3
 		}
 		shapeFan = max(shapeFan, pairFan)
 	}
