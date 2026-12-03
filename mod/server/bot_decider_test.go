@@ -11,7 +11,7 @@ import (
 )
 
 func TestSystemBotDeciderClaimStyle(t *testing.T) {
-	decider := newSystemBotDecider(bot.NewEngine(bot.DefaultConfig()))
+	decider := newSystemBotDecider(bot.NewBalancedEngine(bot.DefaultConfig()))
 	ownTiles := []entity.Tile{
 		{Suit: constant.SuitWan, Rank: 3},
 		{Suit: constant.SuitWan, Rank: 5}, {Suit: constant.SuitWan, Rank: 5},
@@ -79,7 +79,7 @@ func TestSystemBotDeciderClaimStyle(t *testing.T) {
 }
 
 func TestHandBuildingDeciderValuesGoldenHook(t *testing.T) {
-	decider := newSystemBotDecider(bot.NewEngine(bot.DefaultConfig()))
+	decider := newSystemBotDecider(bot.NewBalancedEngine(bot.DefaultConfig()))
 	oneWan := entity.Tile{Suit: constant.SuitWan, Rank: 1}
 	fourWan := entity.Tile{Suit: constant.SuitWan, Rank: 4}
 	sevenWan := entity.Tile{Suit: constant.SuitWan, Rank: 7}

@@ -20,6 +20,7 @@ type policy struct {
 	releaseBySeat    [4][27]float64
 	netSeats         [4]readyRaceSeat
 	netDanger        [27]float64
+	calibratedDanger *calibratedDiscardDanger
 	opponents        uint32
 	forecastTax      float64
 	unresolvedCharge float64
@@ -210,6 +211,10 @@ func (p *policy) markKnownSingleton(seat int, player *policyPlayer, opponent *de
 }
 
 func (p *policy) decide(actions []policyAction) int {
+	return p.decideWithDiscardValues(actions, nil)
+}
+
+func (p *policy) decideWithDiscardValues(actions []policyAction, discardValues []policyValue) int {
 	if p.position.task == policyTaskExchange {
 		return p.exchange(actions)
 	}
@@ -286,6 +291,9 @@ func (p *policy) decide(actions []policyAction) int {
 		case policyKindDiscard:
 			ordinary := p.discard(&candidate, action.a, protectReady, false)
 			value = ordinary.score
+			if discardValues != nil {
+				discardValues[index] = ordinary
+			}
 			if (forecast && ordinary.distance <= 1) || (lookForRoutes && ordinary.distance <= 2) {
 				candidate.change(action.a, -1)
 				plans = append(plans, policyNetPlan{
@@ -428,6 +436,10 @@ func (p *policy) initializeNetWorld() {
 			risk := defenseRiskOf(&p.threat, seat, tile)
 			points := risk.probability * risk.points
 			p.netDanger[tile] += points
+			if p.calibratedDanger != nil {
+				forecast := DiscardDefenseForecast{Probability: risk.probability, Points: risk.points}
+				p.calibratedDanger.points[tile] += p.calibratedDanger.model.ExpectedLoss(p.position.wall, forecast)
+			}
 			missed += p.drawCopies(tile, 0) * points
 		}
 		p.netSeats[seat].discardLoss = 0.56 * missed / float64(max(p.unseen, 1))

@@ -90,7 +90,7 @@ func (m *Module) Init() error {
 	}
 
 	rules := rule.NewSichuan()
-	engine := bot.NewEngine(bot.DefaultConfig())
+	engine := bot.NewBalancedEngine(bot.DefaultConfig())
 	manager := table.NewManager(table.Deps{
 		TableIdFloor: tableIdFloor,
 		LoadConfig:   settings.Load,
