@@ -9,13 +9,13 @@ func TestArenaOpponentIntervalBoundaries(t *testing.T) {
 	if got := arenaOpponentInterval(0, 0.2, 0.1); got.survival != 1 {
 		t.Fatalf("zero duration survival = %v, want 1", got.survival)
 	}
-	if got := arenaOpponentInterval(1, 1, 0); got.survival != 0 || got.pong != 1 || got.checkout != 0 {
+	if got := arenaOpponentInterval(1, 1, 0); got.survival != 0 || got.pong != 1 {
 		t.Fatalf("pong-certain interval = %+v", got)
 	}
-	if got := arenaOpponentInterval(1, 0, 1); got.survival != 0 || got.pong != 0 || got.checkout != 1 {
+	if got := arenaOpponentInterval(1, 0, 1); got.survival != 0 || got.pong != 0 {
 		t.Fatalf("checkout-certain interval = %+v", got)
 	}
-	if got := arenaOpponentInterval(1, 1, 1); got.survival != 0 || got.pong != 0.5 || got.checkout != 0.5 {
+	if got := arenaOpponentInterval(1, 1, 1); got.survival != 0 || got.pong != 0.5 {
 		t.Fatalf("both-certain interval = %+v", got)
 	}
 	if got := arenaOpponentInterval(2, 0, 0); got.survival != 1 || got.exposure != 2 {
@@ -29,11 +29,12 @@ func TestArenaOpponentIntervalGeneral(t *testing.T) {
 	mass := rate
 	wantExposure := -math.Expm1(-mass) / rate
 	wantDelay := 1/rate - 1/math.Expm1(mass)
+	wantPong := -math.Log1p(-0.2) * wantExposure
 	if math.Abs(interval.survival-math.Exp(-mass)) > 1e-12 {
 		t.Fatalf("survival = %v, want %v", interval.survival, math.Exp(-mass))
 	}
-	if math.Abs(interval.survival+interval.pong+interval.checkout-1) > 1e-12 {
-		t.Fatalf("probabilities do not sum to one: %+v", interval)
+	if math.Abs(interval.pong-wantPong) > 1e-12 {
+		t.Fatalf("pong probability = %v, want %v", interval.pong, wantPong)
 	}
 	if math.Abs(interval.exposure-wantExposure) > 1e-12 {
 		t.Fatalf("exposure = %v, want %v", interval.exposure, wantExposure)
@@ -107,11 +108,9 @@ func TestArenaAdvanceToTenpaiAccounting(t *testing.T) {
 	checkout := arenaAdvanceRaceInput{
 		cycles:              2,
 		checkoutProbability: 1,
-		checkoutValue:       4,
 		unresolvedValue:     -9,
 	}
-	if got := arenaAdvanceToTenpai(checkout); math.Abs(got.netValue-4) > 1e-12 ||
-		math.Abs(got.checkoutProbability-1) > 1e-12 || got.unresolvedProbability != 0 {
+	if got := arenaAdvanceToTenpai(checkout); got.netValue != 0 || got.unresolvedProbability != 0 {
 		t.Fatalf("checkout result = %+v", got)
 	}
 }

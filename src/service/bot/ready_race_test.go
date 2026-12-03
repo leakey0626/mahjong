@@ -35,8 +35,8 @@ func TestReadyProbabilityClamps(t *testing.T) {
 	}
 }
 
-func TestReadyForecastDefaultsAndOverrides(t *testing.T) {
-	forecast := readyForecast(readyRaceSeat{ready: 0.5, discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1}, 1)
+func TestReadyForecast(t *testing.T) {
+	forecast := readyForecast(readyRaceSeat{ready: 0.5, discardLoss: 0.19, selfDrawTax: -1}, 1)
 	if math.Abs(forecast.ready-0.5) > 1e-12 {
 		t.Fatalf("ready = %v, want 0.5", forecast.ready)
 	}
@@ -46,24 +46,24 @@ func TestReadyForecastDefaultsAndOverrides(t *testing.T) {
 	if math.Abs(forecast.selfDrawTax-(3.4+3.3*0.5)) > 1e-12 {
 		t.Fatalf("self draw tax = %v", forecast.selfDrawTax)
 	}
-	if math.Abs(forecast.ownDiscardLoss-(0.035+0.21*0.5)) > 1e-12 {
+	if math.Abs(forecast.ownDiscardLoss-0.19) > 1e-12 {
 		t.Fatalf("own discard loss = %v", forecast.ownDiscardLoss)
 	}
 	if math.Abs(forecast.receivesOtherRon-(0.005+0.038*0.5)) > 1e-12 {
 		t.Fatalf("receives other ron = %v", forecast.receivesOtherRon)
 	}
-	if math.Abs(forecast.ownDiscardWin-(0.14/(2.5+1))) > 1e-12 {
+	if math.Abs(forecast.ownDiscardWin-(0.19/(2.5+1))) > 1e-12 {
 		t.Fatalf("own discard win = %v", forecast.ownDiscardWin)
 	}
 
-	mature := readyForecast(readyRaceSeat{ready: 0.5, discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1}, 0)
+	mature := readyForecast(readyRaceSeat{ready: 0.5, discardLoss: 0.19, selfDrawTax: -1}, 0)
 	if math.Abs(mature.ready-1) > 1e-12 {
 		t.Fatalf("mature ready = %v, want 1", mature.ready)
 	}
 
-	override := readyForecast(readyRaceSeat{ready: 0, selfDrawChance: 0.3, selfDrawTax: 7, discardLoss: 0}, 1)
-	if override.selfDraw != 0.3 || override.selfDrawTax != 7 || override.ownDiscardLoss != 0 {
-		t.Fatalf("overrides ignored: %+v", override)
+	override := readyForecast(readyRaceSeat{selfDrawTax: 7}, 1)
+	if override.selfDrawTax != 7 {
+		t.Fatalf("self-draw tax override ignored: %+v", override)
 	}
 }
 
@@ -72,12 +72,14 @@ func TestReadySettlementFor(t *testing.T) {
 	var forecasts [4]readySeatForecast
 	forecasts[1].ready = 0.25
 	forecasts[2].ready = 0.5
+	forecasts[1].settlementPoints = 4
+	forecasts[2].settlementPoints = 8
 	if got := readySettlementFor(&context, 0b0110, &forecasts); math.Abs(got-5) > 1e-12 {
 		t.Fatalf("wall-ready settlement = %v, want 5", got)
 	}
 	context.wallReady = false
 	context.settlement = 0
-	want := -(0.25*(1.8+2.4*0.25) + 0.5*(1.8+2.4*0.5))
+	want := -(0.25*4.0 + 0.5*8.0)
 	if got := readySettlementFor(&context, 0b0110, &forecasts); math.Abs(got-want) > 1e-12 {
 		t.Fatalf("not-ready settlement = %v, want %v", got, want)
 	}
@@ -107,14 +109,14 @@ func TestArenaReadyRaceSettlementBoundary(t *testing.T) {
 	context := readyRaceContext{
 		self: 0, next: 0, wall: 0, opponents: 0b1110,
 		seats: [4]readyRaceSeat{
-			0: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			1: {ready: 1, discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			2: {ready: 1, discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			3: {ready: 1, discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
+			0: {selfDrawTax: -1},
+			1: {ready: 1, selfDrawTax: -1, settlementPoints: 4},
+			2: {ready: 1, selfDrawTax: -1, settlementPoints: 4},
+			3: {ready: 1, selfDrawTax: -1, settlementPoints: 4},
 		},
 	}
-	if got := arenaReadyRace(&context); math.Abs(got+12.6) > 1e-12 {
-		t.Fatalf("ready settlement = %v, want -12.6", got)
+	if got := arenaReadyRace(&context); math.Abs(got+12) > 1e-12 {
+		t.Fatalf("ready settlement = %v, want -12", got)
 	}
 	context.wallReady = true
 	context.settlement = 4
@@ -123,25 +125,6 @@ func TestArenaReadyRaceSettlementBoundary(t *testing.T) {
 	}
 	if got := arenaReadyRace(&context); math.Abs(got-12) > 1e-12 {
 		t.Fatalf("wall-ready settlement = %v, want 12", got)
-	}
-}
-
-func TestArenaReadyRaceKongReplacement(t *testing.T) {
-	base := readyRaceContext{
-		self: 0, next: 0, wall: 1, opponents: 0b1110,
-		drawChance: 1, drawPoints: 1,
-		seats: [4]readyRaceSeat{
-			0: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			1: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			2: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			3: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-		},
-	}
-	plain := arenaReadyRace(&base)
-	base.kongReplacement = true
-	replacement := arenaReadyRace(&base)
-	if math.Abs(plain-6) > 1e-12 || math.Abs(replacement-12) > 1e-12 {
-		t.Fatalf("kong replacement scores = %v/%v, want 6/12", plain, replacement)
 	}
 }
 
@@ -165,9 +148,9 @@ func TestArenaReadyQuickCountsOwnDraws(t *testing.T) {
 		self: 0, next: 1, wall: 16, opponents: 0b1110,
 		drawChance: 0.3, drawPoints: 4,
 		seats: [4]readyRaceSeat{
-			1: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			2: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
-			3: {discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1},
+			1: {selfDrawTax: -1},
+			2: {selfDrawTax: -1},
+			3: {selfDrawTax: -1},
 		},
 	}
 	if got := arenaReadyQuick(&context); got <= 1 {

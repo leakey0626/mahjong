@@ -169,11 +169,3 @@ func arenaTripletsPotentialRoutes(routes arenaTripletRoutes, live arenaCounts, d
 	potential := arenaTripletPotentials(routes, live, distance, wall, activeOpponents)
 	return max(potential.all, potential.pure)
 }
-
-func arenaTripletsPotential(concealed, available arenaCounts, melds, voidSuit, meldSuitMask, distance, wall, activeOpponents int) float64 {
-	if wall <= 0 {
-		return 0
-	}
-	return arenaTripletsPotentialRoutes(arenaLiveTripletRoutes(concealed, available, melds, voidSuit, meldSuitMask),
-		available, distance, wall, activeOpponents)
-}

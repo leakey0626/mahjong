@@ -54,7 +54,7 @@ func (p *policy) bestPongFollowup(melded *handState, claimedTile int, compared *
 
 	strength := p.pongFollowupStrength()
 	tolerance := 0.40 + 0.55*strength
-	alternatives := [4]policyFollowupCandidate{}
+	var alternatives [2]policyFollowupCandidate
 	for index := range alternatives {
 		alternatives[index].discard.discard = -1
 	}
@@ -71,38 +71,9 @@ func (p *policy) bestPongFollowup(melded *handState, claimedTile int, compared *
 			discard:  option,
 			priority: option.score + 0.65*p.actionRouteValue(&hand, option.distance),
 		}
-		for slot := 0; slot < 2; slot++ {
+		for slot := range alternatives {
 			if proposal.priority > alternatives[slot].priority {
 				alternatives[slot], proposal = proposal, alternatives[slot]
-			}
-		}
-	}
-	if p.weights[weightValueCandidates] > 0 {
-		next := p.nextActiveSeat(p.position.seat)
-		minimumSelfDraw := 0.0
-		if p.weights[weightValueCandidateGuard] > 0 && baseline.distance == 0 {
-			reference := *melded
-			reference.change(baseline.discard, -1)
-			minimumSelfDraw = p.minimumCandidateSelfDraw(&reference, next)
-		}
-		extra := newPolicyOpportunityChoices()
-		for index := 0; index < count; index++ {
-			option := discards[index]
-			if option.discard == baseline.discard || option.distance > 1 || option.copies <= 0 ||
-				(baseline.copies > 0 && option.distance > baseline.distance) ||
-				baseline.score-option.score > tolerance+p.weights[weightValueCandidates] ||
-				option.discard == alternatives[0].discard.discard ||
-				option.discard == alternatives[1].discard.discard {
-				continue
-			}
-			hand := *melded
-			hand.change(option.discard, -1)
-			extra.consider(index, p.opportunityRanks(&hand, option, next, option.discard, minimumSelfDraw))
-		}
-		for choice := 0; choice < 2; choice++ {
-			index := extra.indices[choice]
-			if index >= 0 && (choice == 0 || index != extra.indices[0]) {
-				alternatives[2+choice].discard = discards[index]
 			}
 		}
 	}

@@ -45,29 +45,25 @@
 
 ## 系统机器人
 
-系统名册有六只机器人，每桌最多坐三只。后端按身份选用基于 `arena-v6-kong-k1-w125` 的固定参数：团子/噜噜是均衡型，直接使用完整默认参数；猫咪/小猪是做牌型，在默认上抬高 `fan`、`pure`、`pairs`、`triplet_follow`；鹅/犇犇是快攻型，抬高 `distance`、`acceptance`、`pong`、`kong` 并压低 `pure`。对外的机器人档案包含编号、用户 ID、昵称和头像。
+系统名册有六只机器人，每桌最多坐三只。后端按身份选用内置参数。团子/噜噜是均衡型，直接使用默认参数；猫咪/小猪是做牌型，在默认上抬高 `fan`、`pure`、`pairs`、`triplet_follow`；鹅/犇犇是快攻型，抬高 `distance`、`acceptance`、`pong`、`kong` 并压低 `pure`。对外的机器人档案包含编号、用户 ID、昵称和头像。
 
 决策链路：
 
 - `Observation` 只含公开信息：自己的手牌与刚摸的牌、换出牌、公开副露、定缺、弃牌历史、手牌数和账本。每次决策新建一个无状态 `Policy`：手牌编码进精确单花色向听表（5^9 项，进程内 `sync.Once` 构建一次），再按统一流程打分取最大。随机性只来自换三张采样（固定种子 `123456789`），同一观察必然得到同一决策。
 - 动作枚举：换三张枚举所有同花色三张组合（排序去重）；定缺枚举三门；回合按 `TurnOptions` 放胡/暗杠/补杠，再放合法弃牌（手牌仍有缺门牌时只列缺门牌，与规则校验一致）；鸣牌按 `MyOptions` 放胡/杠/碰，最后总有过。只有一个合法动作时直接返回。`pong_followup` 在碰后按补一次出牌前瞻修正碰的评分，`kong_receipts` 在多个已听杠与过/出牌之间按续行收益择优。
-- 基础评分：向听距离、有效进张（按可见牌与读牌计剩余张数）、听牌期待值 `waits`、番值 `fan`（按真实番表估倍数的凸性，`fan_3_wait` 给听三番牌加权）、清一色纯度 `pure`、对对手听牌概率与赔额的危险折扣 `defense`、碰牌收益 `pong`、杠收益 `kong`、清缺成本 `void`、尾盘 `endgame`；`lookahead`、`project_wait`、`settlement_points`、`pairs` 分别控制一摸前瞻、听牌投影、查大叫/查花猪估值和七对路线，`triplet_open`/`triplet_follow` 控制碰碰胡路线的活跃度，`early_pong_*` 在牌墙后段奖励抢节奏的碰与后续杠。`opening_routes` 按起手向纯色/碰碰/七对升级的进张潜力加成分，`route_lookahead`/`route_actions` 在牌墙 ≥ 22 时对距离 ≤ 2 的候选做升级路线前瞻。
-- 胡牌取舍：轮到自己摸牌的自摸、抢杠和杠后胡必接。点炮胡在 `win_ev` 开启、牌墙 ≥ 12、至少两名对手未胡、倍数 ≤ 4 且自己已听牌时进入比较：`wait_receipts` 开启（默认）时用 `readyRace` 有限期续行 DP，结合家家听牌威胁（`pass_threat_margin`、`threat_posture`）判断「弃胡继续打」是否更优；否则回退到 `takeOfferedRon` 的静态模型，`allow_ron_after_pass` 控制过胡后是否还能胡同一张。自摸在倍数 ≤ `self_draw_max_multiplier`、牌墙 ≥ `self_draw_min_wall` 时也会比较清一色/碰碰/七对升级路线的期望。
-- 中盘净分规划：牌墙落在 `ev_min_wall`–`ev_max_wall`（默认 8–35）且 `ev_own`/`ev_claims` 开启时，把距离 ≤ 1 的弃牌/过/碰候选收集为计划。`pickNetPlan` 以普通分最高者为基准，在 `ev_shape` 内按普通分稳定排序候选，最多比较 3 个；`planNet` 给每个计划估算打到终局的净分——已听牌用 `readyRace` 有限期 DP（对手自摸、互相点炮与退役、牌墙摸完的结算，默认 `settlement_model` 按对手听牌估值折算查叫赔额），未听牌用 `advanceToTenpai` 的指数等待模型（按听牌延迟扣减对手成本与税额），再减去 `ev_risk` 倍的危险牌点炮期望；换计划的边缘由 `ev_edge`、基准已听牌时的 1.7 分先行风险、`ev_exposure_edge` 副露风险控制。`ev_model` 关闭时退回静态近似；`value_candidates`/`value_candidate_guard`（默认关闭）按机会价值并入两个候补计划。
-- 换三张：默认按换回牌形的清缺成本、向听期待值与 `opening_routes` 的进张潜力选最优组合，`exchange_gift` 缩放送出的进张价值，`exchange_route`（七对/龙七对/碰碰胡路线）默认 0.11，`exchange_pairs` 控制保留对子的灵活性评分（默认关闭）；`exchange_receiver`（模拟下家或对家接牌后扣减其价值）和 `exchange_rollout`（对静态前 5 名各做 36 次 rollout）默认关闭，可直接用 JSON 调参评测。
-- 防守：按对手公开定缺、牌河与副露推算每家的听牌概率与番额危险，汇总成每张牌的弃牌危险；模型同时把被摸走/被碰走的进张风险折算为未来的漏打成本，参与净分规划。`defense_future`/`defense_high_fan` 默认关闭，开启后追加副露听牌的未来风险与高番点炮加罚。读数：`read_wall`（默认 0.25）按副露与牌河估牌墙偏置，`read_stock`（默认开启）把换三张被对方留下的牌从可摸牌中剔除，`read_threat`/`read_release`/`read_avoidance` 默认关闭，`self_draw_read` 在自摸取舍时临时启用同一套读数。
+- 基础评分：向听距离、有效进张（按可见牌与读牌计剩余张数）、听牌期待值 `waits`、番值 `fan`（按真实番表估倍数的凸性，`fan_3_wait` 给听三番牌加权）、清一色纯度 `pure`、对对手听牌概率与赔额的危险折扣 `defense`、碰牌收益 `pong`、杠收益 `kong`、清缺成本 `void`、尾盘 `endgame`；`lookahead`、`project_wait`、`pairs` 分别控制一摸前瞻、听牌投影和七对路线，`triplet_open`/`triplet_follow` 控制碰碰胡路线的活跃度，`early_pong_*` 在牌墙剩余超过 32 张时奖励抢节奏的碰与后续杠。`opening_routes` 按起手向纯色/碰碰/七对升级的进张潜力加成分，`route_lookahead` 在牌墙 ≥ 22 时对距离 ≤ 2 的弃牌候选做升级路线前瞻，`route_actions` 调整碰、杠和点炮胡的路线估值。
+- 抢杠和杠后胡直接接。普通点炮胡在牌墙 ≥ 12、至少两名对手未胡、倍数 ≤ 4 且自己已听牌时，用有限期 `readyRace` 比较接胡与继续打的收益。过胡后的续行仍估算后续的点炮胡机会，`win_ev` 和 `wait_receipts` 调整接胡门槛。普通自摸在倍数 ≤ `self_draw_max_multiplier`、牌墙 ≥ `self_draw_min_wall` 时比较继续做清一色、碰碰胡和七对的收益。
+- 中盘净分规划在牌墙落入 `ev_min_wall`–`ev_max_wall`（默认 8–35）时生效。`ev_own` 和 `ev_claims` 分别控制弃牌和鸣牌规划。`pickNetPlan` 以普通分最高者为基准，在 `ev_shape` 范围内按普通分稳定排序，优先比较前三个候选，听牌时可多比较一个候选。`planNet` 对已听牌的候选用 `readyRace` 估算自摸、点炮、对手退役和查叫赔额，对一向听的候选用 `advanceToTenpai` 估算进听时间与净分。改选门槛计入 `ev_edge`、`ev_risk` 和副露风险 `ev_exposure_edge`。
+- 换三张按换回牌形的清缺成本、向听期待值和 `opening_routes` 的进张潜力选组合。`exchange_gift` 调整送出牌的价值，`exchange_route`（默认 0.11）调整七对、龙七对和碰碰胡的成形潜力。
+- 防守模型按对手公开定缺、牌河和副露估计听牌概率与赔额，汇总每张弃牌的点炮危险，并将未来弃牌的点炮成本纳入净分规划。`read_wall`（默认 0.25）按副露与牌河估算牌墙偏置，`read_stock` 根据换三张掌握的留牌信息调整可摸牌数。`self_draw_read` 在自摸取舍时细化估计。
 
 参数与失败处理：
 
-- `Config` 与 arena 的 70 个浮点权重一一对应（JSON 键与 arena profile 相同，`version="arena-v6-kong-k1-w125"`）。`NewEngine` 校验范围（`ev_*` 在 [0,20]，`ev_min_wall`/`ev_max_wall` 在 [0,64]，`value_candidates` 在 [0,2]，`read_*`/`value_candidate_guard`/`allow_ron_after_pass`/`settlement_model` 等开关在 [0,1]，`self_draw_max_multiplier` ∈ {0,2,4}，其余 [-20,20]，全部有限，且 `ev_min_wall ≤ ev_max_wall`），不合法时回落默认快照；golden 测试锁定 70 个默认值，改默认需显式更新。
+- `Config` 包含 51 个可调数值参数。`NewEngine` 校验参数取值范围和牌墙区间，配置不合法时使用默认参数。测试逐项校验默认值。
 - 实测决策 p50 0.05ms、均值 0.27ms、p99 ≤ 3.9ms（200 场 × 16 手共 215,946 个决策），远低于 Actor 5.5 秒安全超时与 250ms 打法提示预算。向听表约 1.95M 项、15.6MB，由 `NewEngine` 预热。
 - 引擎报错、超时或返回非法动作时，Actor 仍按机械规则兜底（有胡先胡、定缺选最少花色、出牌优先缺门/刚摸的牌），不会卡住鸣牌窗口。
 
-`arena-v6-kong-k1-w125` 默认参数的验收与复测方法（对拍 C++ 参考实现）：
-
-- 对拍：影子捕获服务把 arena 的每个决策请求记下并转给 arena 的 C++ 参考实现，`TestArenaParityCorpus` 在 Go 侧重放同一条请求并按语义比较（换三张比排序后的牌集、定缺比花色、回合/鸣牌比 kind+牌，过牌忽略牌）。默认 profile 64 个独立 seed × 16 手共 17,347 个决策全部一致；九个可选特性 profile（`exchange_pairs`、`exchange_receiver`、`exchange_rollout`、`read_threat`、`read_release`/`read_avoidance`、`value_candidates`、`kong_tempo`/`kong_linear`/`kong_rob`/`kong_edge`、`defense_future`/`defense_high_fan`/`threat_posture`/`pass_threat_margin`，以及以上全部叠加）各 8 个独立 seed × 16 手共 19,453 个决策全部一致；做牌型与快攻型实际 profile 各 16 个独立 seed × 16 手共 4,405 / 4,279 个决策全部一致。Go 与参考实现逐决策一致，强度与参考实现相同。
-- 复现：捕获语料每行是 `{"request": ..., "action_index": ...}`；设置 `MAHJONG_PARITY_CORPUS=<语料 JSONL>`（可选 `MAHJONG_PARITY_PROFILE=<profile JSON>` 覆盖默认参数）运行 `go test -run TestArenaParityCorpus ./src/service/bot/`。arena 工作树用 `bot/server.py` 起 C++ 参考实现，`mahjong-bot-arena` / `bot/benchmark.py --variant ... --reference ...` 可做同 seed 配对评测。
-- 内嵌规则全场：4 个 Go `Engine` 跑 200 场 × 16 手（215,946 个决策），零故障、零兜底、零决策错误，每个 session 分数零和；1 个 `Engine` + 3 个 `Mechanical` 同规模（同 200 个 seed）净分 **+17.3/手**、第一率 100%、胜率 69.7%。仓库内 `src/service/bot/arena` 提供无头全场对局夹具（`RunSession`/`SummarizeSessions`），用于回归零兜底与零和校验。
+仓库内的无头对局夹具使用 Go 决策引擎和血战规则，覆盖完整对局、兜底次数与分数零和校验。运行 `go test ./src/service/bot/...` 可执行决策引擎和无头对局测试。
 
 ## 目录
 

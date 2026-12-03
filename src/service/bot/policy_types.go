@@ -40,13 +40,10 @@ const (
 	weightExpected
 	weightEndgame
 	weightProjectWait
-	weightSettlementPoints
 	weightPairs
 	weightWinEV
 	weightExchangeGift
 	weightExchangeRoute
-	weightExchangeRollout
-	weightExchangeReceiver
 	weightTripletOpen
 	weightTripletFollow
 	weightEVOwn
@@ -57,7 +54,6 @@ const (
 	weightEVShape
 	weightEVMinWall
 	weightEVMaxWall
-	weightEVModel
 	weightEVExposureEdge
 	weightTerminalPoints
 	weightEarlyPongTempo
@@ -65,11 +61,7 @@ const (
 	weightEarlyPongFanGate
 	weightEarlyPongClosedGuard
 	weightFan3Wait
-	weightExchangePairs
-	weightKongTempo
-	weightReadThreat
 	weightReadWall
-	weightReadRelease
 	weightOpeningRoutes
 	weightRouteLookahead
 	weightRouteActions
@@ -77,25 +69,14 @@ const (
 	weightKongReceipts
 	weightWaitReceipts
 	weightReadStock
-	weightValueCandidates
-	weightReadAvoidance
-	weightValueCandidateGuard
-	weightAllowRonAfterPass
 	weightSelfDrawMaxMultiplier
 	weightSelfDrawMinWall
 	weightSelfDrawMargin
 	weightSelfDrawRead
-	weightSettlementModel
 	weightSettlementScale
 	weightSettlementDiscount
-	weightPassThreatMargin
 	weightKongEdge
-	weightKongLinear
 	weightKongReplacement
-	weightKongRob
-	weightDefenseFuture
-	weightDefenseHighFan
-	weightThreatPosture
 	weightCount
 )
 
@@ -210,35 +191,6 @@ func (route policyUpgradeRoute) complete(hand *handState) bool {
 		}
 		return pairs == 1
 	}
-}
-
-type policyOpportunityChoices struct {
-	indices    [2]int
-	priorities [2]float64
-}
-
-func newPolicyOpportunityChoices() policyOpportunityChoices {
-	return policyOpportunityChoices{
-		indices:    [2]int{-1, -1},
-		priorities: [2]float64{policyWorst, policyWorst},
-	}
-}
-
-func (choices *policyOpportunityChoices) consider(index int, ranks [2]float64) {
-	for rank := 0; rank < 2; rank++ {
-		if ranks[rank] > choices.priorities[rank] {
-			choices.indices[rank] = index
-			choices.priorities[rank] = ranks[rank]
-		}
-	}
-}
-
-type policyExchangeSample struct {
-	received     [3]int
-	sourceHand   arenaCounts
-	futureStock  arenaCounts
-	future       [22]int
-	receiverKeep handState
 }
 
 const policyWorst = -1000.0

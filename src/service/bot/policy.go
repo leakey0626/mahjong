@@ -7,35 +7,34 @@ import (
 )
 
 type policy struct {
-	position            *policyPosition
-	weights             *weightSet
-	hand                handState
-	available           arenaCounts
-	drawBias            [27]float64
-	threat              defenseContext
-	claimDiscardTile    int
-	active              int
-	unseen              int
-	releaseRates        [27]float64
-	releaseBySeat       [4][27]float64
-	netSeats            [4]readyRaceSeat
-	netDanger           [27]float64
-	opponents           uint32
-	forecastTax         float64
-	unresolvedCharge    float64
-	futureMissCost      float64
-	settlementCache     [4]float64
-	settlementCacheRead float64
-	releaseReady        bool
-	randomState         uint32
-	deck                [108]int
-	deckSize            int
+	position         *policyPosition
+	weights          *weightSet
+	hand             handState
+	available        arenaCounts
+	drawBias         [27]float64
+	threat           defenseContext
+	claimDiscardTile int
+	active           int
+	unseen           int
+	releaseRates     [27]float64
+	releaseBySeat    [4][27]float64
+	netSeats         [4]readyRaceSeat
+	netDanger        [27]float64
+	opponents        uint32
+	forecastTax      float64
+	unresolvedCharge float64
+	futureMissCost   float64
+	settlementCache  [4]float64
+	releaseReady     bool
+	randomState      uint32
+	deck             [108]int
+	deckSize         int
 }
 
 func newPolicy(position *policyPosition, events []policyEvent, weights *weightSet) *policy {
-	p := &policy{position: position, weights: weights, randomState: 123456789, claimDiscardTile: -1, settlementCacheRead: -1}
+	p := &policy{position: position, weights: weights, randomState: 123456789, claimDiscardTile: -1}
 	for seat := 0; seat < 4; seat++ {
-		p.netSeats[seat] = readyRaceSeat{discardLoss: -1, selfDrawChance: -1, selfDrawTax: -1}
+		p.netSeats[seat] = readyRaceSeat{selfDrawTax: -1}
 	}
 	p.hand.tiles = position.hand
 	p.hand.codes = arenaEncode(p.hand.tiles)
@@ -105,20 +104,20 @@ func newPolicy(position *policyPosition, events []policyEvent, weights *weightSe
 	for tile := 0; tile < 27; tile++ {
 		p.drawBias[tile] = 1
 	}
-	if p.weights[weightReadThreat] > 0 || p.weights[weightReadWall] > 0 || p.weights[weightReadRelease] > 0 {
-		p.threat.readStrength = p.weights[weightReadThreat]
-		p.threat.opponents[position.seat].dingque = current.voidSuit
-		defenseInferSuits(&p.threat)
-		if p.weights[weightReadWall] > 0 {
-			var concealed [4]int
-			for seat := 0; seat < 4; seat++ {
-				concealed[seat] = position.players[seat].concealedCount
-			}
-			p.drawBias = arenaWallBias(&p.threat, p.available, concealed, p.weights[weightReadWall],
-				p.weights[weightReadStock] > 0)
-		}
+	if p.weights[weightReadWall] > 0 {
+		p.updateWallBias(p.weights[weightReadWall])
 	}
 	return p
+}
+
+func (p *policy) updateWallBias(strength float64) {
+	p.threat.opponents[p.position.seat].dingque = p.hand.voidSuit
+	defenseInferSuits(&p.threat)
+	var concealed [4]int
+	for seat := range concealed {
+		concealed[seat] = p.position.players[seat].concealedCount
+	}
+	p.drawBias = arenaWallBias(&p.threat, p.available, concealed, strength, p.weights[weightReadStock] > 0)
 }
 
 func (p *policy) drawStock(tile int) int {
@@ -146,7 +145,7 @@ func (p *policy) observedDrawMass(tile, count int) float64 {
 
 func (p *policy) upgradeReleaseFraction(seat, tile, used int) float64 {
 	excludeRetained := seat != p.threat.exchangeRecipient &&
-		(p.weights[weightReadStock] > 0 || p.weights[weightReadRelease] > 0 || p.weights[weightSelfDrawRead] > 0)
+		(p.weights[weightReadStock] > 0 || p.weights[weightSelfDrawRead] > 0)
 	knownElsewhere := 0
 	if excludeRetained {
 		knownElsewhere = p.threat.exchangeRetained[tile]
@@ -409,31 +408,21 @@ func (p *policy) initializeNetWorld() {
 	if p.opponents != 0 {
 		return
 	}
-	p.offeredDiscardRate(0, 0)
+	p.offeredDiscardRate(0)
 	for seat := 0; seat < 4; seat++ {
 		if seat == p.position.seat || p.position.players[seat].won != 0 {
 			continue
 		}
 		p.opponents |= 1 << uint(seat)
 		p.netSeats[seat].ready = defenseReady(&p.threat, seat)
-		p.netSeats[seat].settlementPoints = -1
-		if p.weights[weightSettlementModel] > 0 {
-			p.netSeats[seat].settlementPoints = p.seatSettlement(seat)
-		}
+		p.netSeats[seat].settlementPoints = p.seatSettlement(seat)
 		drawChance := 0.009 + 0.082*p.netSeats[seat].ready
 		drawTax := (3.4 + 3.3*p.netSeats[seat].ready) * (1 + p.threatPremium(seat))
-		if p.weights[weightEVModel] <= 0 {
-			p.netSeats[seat].selfDrawChance = drawChance
-		}
-		if p.weights[weightEVModel] <= 0 || p.threat.readStrength > 0 {
+		if p.threat.readStrength > 0 {
 			p.netSeats[seat].selfDrawTax = drawTax
 		}
 		p.forecastTax += drawChance * drawTax
-		unresolved := 2.25
-		if p.weights[weightSettlementModel] > 0 {
-			unresolved = p.netSeats[seat].settlementPoints
-		}
-		p.unresolvedCharge += p.netSeats[seat].ready * unresolved
+		p.unresolvedCharge += p.netSeats[seat].ready * p.netSeats[seat].settlementPoints
 		missed := 0.0
 		for tile := 0; tile < 27; tile++ {
 			risk := defenseRiskOf(&p.threat, seat, tile)
@@ -442,9 +431,7 @@ func (p *policy) initializeNetWorld() {
 			missed += p.drawCopies(tile, 0) * points
 		}
 		p.netSeats[seat].discardLoss = 0.56 * missed / float64(max(p.unseen, 1))
-		if p.weights[weightEVModel] > 0 {
-			p.netSeats[seat].discardLoss *= p.weights[weightEVRisk]
-		}
+		p.netSeats[seat].discardLoss *= p.weights[weightEVRisk]
 		p.futureMissCost += p.netSeats[seat].discardLoss
 	}
 }
@@ -471,7 +458,6 @@ func (p *policy) readyContext(hand *handState, next, wall, observedTile, precedi
 		ronPolicy.unseen = remainingUnseen
 		ronPolicy.aggressiveness = p.weights[weightWinEV] * p.weights[weightWaitReceipts]
 		ronPolicy.routeActions = p.weights[weightRouteActions]
-		ronPolicy.allowAfterPass = p.weights[weightAllowRonAfterPass] > 0
 		result.ronPolicy = ronPolicy
 	}
 	for tile := 0; tile < 27; tile++ {
@@ -580,7 +566,7 @@ func (p *policy) nextReadyValue(hand *handState, childWall, observedTile int) fl
 		if hand.distance() == 0 {
 			context := p.readyContext(hand, p.nextActiveSeat(p.position.seat), childWall, observedTile, -1, nil, nil, nil, nil)
 			var ready float64
-			if p.weights[weightEVModel] > 0 && p.active == 1 {
+			if p.active == 1 {
 				ready = arenaReadyRace(&context)
 			} else {
 				ready = arenaReadyQuick(&context)
@@ -597,7 +583,6 @@ func (p *policy) advanceNet(hand *handState, next int) float64 {
 	info := p.acceptance(hand, 1, false, false)
 	actors := p.active + 1
 	cycles := float64(p.position.wall) / float64(actors)
-	timed := p.weights[weightEVModel] > 0
 	beforeDraw := 0
 	for actor := next; actor != p.position.seat && beforeDraw < p.active; actor = p.nextActiveSeat(actor) {
 		beforeDraw++
@@ -612,14 +597,10 @@ func (p *policy) advanceNet(hand *handState, next int) float64 {
 	} else {
 		checkout = 0.009 + 0.009*ready
 	}
-	missScale := p.weights[weightEVRisk]
-	if timed {
-		missScale = 1.0
-	}
 	forecast := arenaAdvanceRaceInput{
 		cycles:                cycles,
 		firstDrawDelay:        float64(beforeDraw) / float64(actors),
-		missDiscardCost:       p.futureMissCost * missScale,
+		missDiscardCost:       p.futureMissCost,
 		opponentTaxPerCircuit: p.forecastTax,
 		checkoutProbability:   checkout,
 		unresolvedValue:       -p.unresolvedCharge,
@@ -642,14 +623,11 @@ func (p *policy) advanceNet(hand *handState, next int) float64 {
 		}
 	}
 
-	lag := int(arenaClamp(cycles*0.38, 1.0, 2.6) * float64(actors))
-	if timed {
-		preliminary := forecast
-		preliminary.drawProbability = info.copies / float64(max(p.unseen, 1))
-		preliminary.pongProbability = -math.Expm1(-potentialPongRate)
-		meanDelay := arenaAdvanceToTenpai(preliminary).meanTenpaiDelay
-		lag = arenaClampInt(int(math.Round(1+meanDelay*float64(actors))), 1, p.position.wall)
-	}
+	preliminary := forecast
+	preliminary.drawProbability = info.copies / float64(max(p.unseen, 1))
+	preliminary.pongProbability = -math.Expm1(-potentialPongRate)
+	meanDelay := arenaAdvanceToTenpai(preliminary).meanTenpaiDelay
+	lag := arenaClampInt(int(math.Round(1+meanDelay*float64(actors))), 1, p.position.wall)
 	childWall := max(0, p.position.wall-lag)
 
 	drawChance := 0.0
@@ -671,14 +649,7 @@ func (p *policy) advanceNet(hand *handState, next int) float64 {
 	if drawChance > 0 {
 		forecast.drawTenpaiValue = drawPoints / drawChance
 	}
-	var passValue float64
-	if timed {
-		passValue = arenaAdvanceToTenpai(forecast).netValue
-	} else if drawChance > 0 {
-		passValue = drawPoints/drawChance - 0.8
-	} else {
-		passValue = -p.unresolvedCharge
-	}
+	passValue := arenaAdvanceToTenpai(forecast).netValue
 
 	pongRate := 0.0
 	pongPoints := 0.0
@@ -723,34 +694,6 @@ func (p *policy) planNet(plan *policyNetPlan) float64 {
 	return expected
 }
 
-func (p *policy) minimumCandidateSelfDraw(baseline *handState, next int) float64 {
-	context := p.readyContext(baseline, next, p.position.wall, -1, -1, nil, nil, nil, nil)
-	return 0.90 * context.drawChance * context.drawPoints
-}
-
-func (p *policy) opportunityRanks(hand *handState, option policyValue, next, riskTile int, minimumSelfDraw float64) [2]float64 {
-	p.initializeNetWorld()
-	risk := 0.0
-	if riskTile >= 0 {
-		multiplier := 1.0
-		if p.position.afterKong != 0 {
-			multiplier = 2.0
-		}
-		risk = p.weights[weightEVRisk] * p.netDanger[riskTile] * multiplier
-	}
-	if option.distance == 0 {
-		highFanWin := 0.0
-		context := p.readyContext(hand, next, p.position.wall, -1, -1, &highFanWin, nil, nil, nil)
-		if minimumSelfDraw > 0 && context.drawChance*context.drawPoints < minimumSelfDraw {
-			return [2]float64{policyWorst, policyWorst}
-		}
-		return [2]float64{arenaReadyQuick(&context) - risk, 3*highFanWin - 0.05*risk}
-	}
-	width := math.Log1p(option.copies)
-	route := p.actionRouteValue(hand, option.distance)
-	return [2]float64{-2 + 0.50*width - risk, route - 0.05*risk}
-}
-
 func (p *policy) pickNetPlan(original int, plans []policyNetPlan) int {
 	reference := -1
 	for index := range plans {
@@ -792,36 +735,6 @@ func (p *policy) pickNetPlan(original int, plans []policyNetPlan) int {
 	if extraWait >= 0 {
 		candidates = append(candidates, extraWait)
 	}
-	if p.weights[weightValueCandidates] > 0 {
-		tolerance := p.weights[weightEVShape] + p.weights[weightValueCandidates]
-		guard := p.weights[weightValueCandidateGuard] > 0
-		maxDistance := 1
-		if guard && plans[reference].ordinary.copies > 0 {
-			maxDistance = plans[reference].ordinary.distance
-		}
-		minimumSelfDraw := 0.0
-		if guard && plans[reference].ordinary.distance == 0 {
-			minimumSelfDraw = p.minimumCandidateSelfDraw(&plans[reference].hand, plans[reference].next)
-		}
-		extra := newPolicyOpportunityChoices()
-		for index := range plans {
-			plan := &plans[index]
-			option := plan.ordinary
-			if plan.index == original || option.distance > maxDistance ||
-				(!advance && option.distance != 0) || option.copies <= 0 ||
-				plans[reference].ordinary.score-option.score > tolerance ||
-				policyContainsInt(candidates, index) {
-				continue
-			}
-			ranks := p.opportunityRanks(&plan.hand, option, plan.next, plan.riskTile, minimumSelfDraw)
-			extra.consider(index, ranks)
-		}
-		for _, index := range extra.indices {
-			if index >= 0 && !policyContainsInt(candidates, index) {
-				candidates = append(candidates, index)
-			}
-		}
-	}
 	if len(candidates) == 0 {
 		return original
 	}
@@ -849,121 +762,28 @@ func (p *policy) pickNetPlan(original int, plans []policyNetPlan) int {
 	return result
 }
 
-func policyContainsInt(values []int, target int) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
 func (p *policy) takeWin(offer policyAction) bool {
-	if p.weights[weightWinEV] <= 0 || p.position.wall < 12 || p.active < 2 || offer.multiplier > 4 ||
+	if p.weights[weightWinEV] <= 0 || p.weights[weightWaitReceipts] <= 0 ||
+		p.position.wall < 12 || p.active < 2 || offer.multiplier > 4 ||
 		offer.multiplier <= 0 || p.position.claimFrom < 0 || p.hand.distance() != 0 {
 		return true
 	}
-	if p.weights[weightWaitReceipts] > 0 {
-		p.initializeNetWorld()
-		var ronPolicy readyRonPolicy
-		next := p.nextActiveSeat(p.position.claimFrom)
-		context := p.readyContext(&p.hand, next, p.position.wall, -1, -1, nil, &ronPolicy, nil, nil)
-		if ronPolicy.liveCopies < 2 {
-			return true
-		}
-		actors := p.opponents | 1<<uint(p.position.seat)
-		readyThreat := 0.0
-		costlyThreat := 0.0
-		postureThreat := 0.0
-		for seats := p.opponents; seats != 0; seats &= seats - 1 {
-			seat := bits.TrailingZeros32(seats)
-			readyThreat += p.netSeats[seat].ready
-			costlyThreat += p.netSeats[seat].ready * p.threatPremium(seat)
-			postureThreat += p.netSeats[seat].ready * p.intrinsicThreat(seat)
-		}
-		threatMargin := (p.weights[weightPassThreatMargin]*costlyThreat +
-			p.weights[weightThreatPosture]*postureThreat) / float64(max(1, p.active))
-		context.ronLocked = !ronPolicy.allowAfterPass
-		beforeDraw := readyBeforeOwnDraw(actors, next, p.position.seat)
-		return readyTakeRon(&ronPolicy, float64(offer.multiplier), p.position.wall, p.active, beforeDraw,
-			readyThreat, arenaReadyRace(&context), 0, threatMargin)
+	p.initializeNetWorld()
+	var ronPolicy readyRonPolicy
+	next := p.nextActiveSeat(p.position.claimFrom)
+	context := p.readyContext(&p.hand, next, p.position.wall, -1, -1, nil, &ronPolicy, nil, nil)
+	if ronPolicy.liveCopies < 2 {
+		return true
 	}
-	var waits [27]arenaWinWait
-	count := 0
-	upgradeCopies := 0.0
-	upgradeFan := 5.0
-	if offer.multiplier <= 2 {
-		upgradeFan = 4
-	}
-	info := p.acceptance(&p.hand, 0, false, false)
-	for tiles := info.mask; tiles != 0; tiles &= tiles - 1 {
-		tile := bits.TrailingZeros32(tiles)
-		p.hand.change(tile, 1)
-		fan := arenaBaseFan(p.hand.tiles, p.hand.meldTiles, p.hand.melds, p.hand.exposed)
-		p.hand.change(tile, -1)
-		if p.weights[weightRouteActions] > 0 && float64(fan)+1 >= upgradeFan {
-			upgradeCopies += p.drawCopies(tile, 0)
-		}
-		releaseWeight := p.waitWeight(tile)
-		ronOffer := -1.0
-		if p.weights[weightReadStock] > 0 {
-			ronOffer = 0.58 * p.offeredDiscardRate(tile, 0) / float64(p.active)
-		} else if p.weights[weightReadWall] > 0 || p.weights[weightReadRelease] > 0 {
-			ronOffer = 0.58 * float64(p.available[tile]) *
-				arenaClamp(releaseWeight, 0.4, 1.9) / float64(max(p.unseen, 1))
-			if p.weights[weightReadRelease] > 0 {
-				estimatedOffer := 0.58 * p.offeredDiscardRate(tile, 0) / float64(p.active)
-				ronOffer += 0.5 * p.weights[weightReadRelease] * (estimatedOffer - ronOffer)
-			}
-		}
-		waits[count] = arenaWinWait{
-			copies:        p.drawCopies(tile, 0),
-			ronMultiplier: arenaEstimatedMultiplier(fan),
-			releaseWeight: releaseWeight,
-			ronOffer:      ronOffer,
-		}
-		count++
-	}
+	actors := p.opponents | 1<<uint(p.position.seat)
 	readyThreat := 0.0
-	costlyThreat := 0.0
-	for seat := 0; seat < 4; seat++ {
-		ready := defenseReady(&p.threat, seat)
-		readyThreat += ready
-		costlyThreat += ready * p.threatPremium(seat)
+	for seats := p.opponents; seats != 0; seats &= seats - 1 {
+		seat := bits.TrailingZeros32(seats)
+		readyThreat += p.netSeats[seat].ready
 	}
-	beforeDraw := 0
-	for seat := p.nextActiveSeat(p.position.claimFrom); seat != p.position.seat && beforeDraw < p.active; seat = p.nextActiveSeat(seat) {
-		beforeDraw++
-	}
-	discardRisk := 0.0
-	if costlyThreat > 0 {
-		discardRisk = 0.04 + 0.22*arenaClamp(readyThreat/float64(p.active), 0.02, 0.93) +
-			0.32*costlyThreat/float64(p.active)
-	}
-	aggressiveness := p.weights[weightWinEV]
-	if p.weights[weightRouteActions] > 0 {
-		circuits := math.Min(6, max(0, float64(p.position.wall-beforeDraw)/float64(1+p.active)))
-		upgradeChance := -math.Expm1(-circuits * upgradeCopies / float64(max(1, p.unseen)))
-		required := 0.085 + 0.07*readyThreat/float64(p.active) +
-			0.025*float64(arenaIntOf(offer.multiplier > 2))
-		shortfall := max(0, required-upgradeChance) / required
-		shortWall := arenaClamp(float64(16-p.position.wall)/4.0, 0, 1)
-		upside := arenaClamp(0.25*(upgradeChance-required), 0, 0.08)
-		aggressiveness *= math.Max(0, 1+p.weights[weightRouteActions]*(upside-0.45*math.Max(shortfall, shortWall)))
-	}
-	choice := arenaWinChoice{
-		wall:                p.position.wall,
-		activeOpponents:     p.active,
-		offer:               float64(offer.multiplier),
-		readyThreat:         readyThreat,
-		discardRisk:         discardRisk,
-		aggressiveness:      aggressiveness,
-		unseenTiles:         p.unseen,
-		opponentsBeforeDraw: beforeDraw,
-		settlementPayout:    p.settlementPayout(&p.hand),
-		allowRonAfterPass:   p.weights[weightAllowRonAfterPass] > 0,
-	}
-	return takeOfferedRon(choice, waits[:count])
+	beforeDraw := readyBeforeOwnDraw(actors, next, p.position.seat)
+	return readyTakeRon(&ronPolicy, float64(offer.multiplier), p.position.wall, p.active, beforeDraw,
+		readyThreat, arenaReadyRace(&context), 0)
 }
 
 func (p *policy) nextActiveSeat(seat int) int {
@@ -1020,7 +840,7 @@ func (p *policy) acceptance(hand *handState, distance int, estimateFan, project 
 				}
 				if project {
 					draw := p.drawCopies(tile, 0) / float64(max(p.unseen, 1))
-					discard := p.offeredDiscardRate(tile, 0)
+					discard := p.offeredDiscardRate(tile)
 					result.winRate += draw + discard
 					result.pointsRate += (draw*2*float64(p.active) + discard) * multiplier
 				}
@@ -1038,53 +858,9 @@ func (p *policy) acceptance(hand *handState, distance int, estimateFan, project 
 	return result
 }
 
-func (p *policy) publicDiscardRisk() [4][27]float64 {
-	var loss [4][27]float64
-	if p.weights[weightReadAvoidance] <= 0 {
-		return loss
-	}
-	table := p.threat
-	table.visible = p.position.publicTiles
-	table.exchangeRetained = arenaCounts{}
-	table.exchangeRecipient = -1
-	for index := range table.opponents {
-		table.opponents[index].knownSingleton = -1
-		table.opponents[index].knownSingletonSet = false
-	}
-	self := p.position.players[p.position.seat]
-	ourPublic := &table.opponents[p.position.seat]
-	ourPublic.dingque = self.voidSuit
-	for meld := 0; meld < self.meldCount; meld++ {
-		ourPublic.meldTiles = append(ourPublic.meldTiles, self.meldTiles[meld])
-		if self.meldKinds[meld] != int(policyKindPong) {
-			ourPublic.kongs++
-		}
-		if self.meldKinds[meld] == int(policyKindConcealedKong) {
-			ourPublic.concealedKongs++
-		}
-	}
-	table.seat = -1
-	table.readStrength = 1
-	defenseInferSuits(&table)
-	for actor := 0; actor < 4; actor++ {
-		if actor == p.position.seat || table.opponents[actor].won {
-			continue
-		}
-		table.seat = actor
-		for tile := 0; tile < 27; tile++ {
-			for seat := 0; seat < 4; seat++ {
-				risk := defenseRiskOf(&table, seat, tile)
-				loss[actor][tile] += risk.probability * risk.points
-			}
-		}
-	}
-	return loss
-}
-
-func (p *policy) offeredDiscardRate(tile int, readFloor float64) float64 {
+func (p *policy) offeredDiscardRate(tile int) float64 {
 	if !p.releaseReady {
-		releaseRead := math.Max(p.weights[weightReadRelease], readFloor)
-		publicLoss := p.publicDiscardRisk()
+		releaseRead := p.threat.readStrength
 		for seat := 0; seat < 4; seat++ {
 			opponent := &p.threat.opponents[seat]
 			if seat == p.position.seat || opponent.won || opponent.dingque < 0 {
@@ -1131,9 +907,6 @@ func (p *policy) offeredDiscardRate(tile int, readFloor float64) float64 {
 						weight *= 1 + releaseRead*(0.56*(0.65-support)-0.48*read.retention)
 					}
 				}
-				if p.weights[weightReadAvoidance] > 0 && (suit != opponent.dingque || nonVoid > 0) {
-					weight /= 1 + p.weights[weightReadAvoidance]*(2.3-ready)*publicLoss[seat][offered]
-				}
 				release[offered] = float64(stock[offered]) * weight
 				total += release[offered]
 			}
@@ -1141,11 +914,7 @@ func (p *policy) offeredDiscardRate(tile int, readFloor float64) float64 {
 				turnRate := 1 - 0.14*ready
 				for offered := 0; offered < 27; offered++ {
 					probability := turnRate * release[offered] / total
-					if p.weights[weightEVModel] > 0 {
-						p.releaseBySeat[seat][offered] = release[offered] / total
-					} else {
-						p.releaseBySeat[seat][offered] = probability
-					}
+					p.releaseBySeat[seat][offered] = release[offered] / total
 					p.releaseRates[offered] += probability
 				}
 			}
@@ -1299,10 +1068,6 @@ func (p *policy) seatSettlement(seat int) float64 {
 	if opponent.knownSingletonSet && opponent.knownWaitPoints > 0 {
 		return math.Max(2.0, opponent.knownWaitPoints)
 	}
-	if p.settlementCacheRead != p.threat.readStrength {
-		p.settlementCache = [4]float64{}
-		p.settlementCacheRead = p.threat.readStrength
-	}
 	if p.settlementCache[seat] <= 0 {
 		best := 0.0
 		for tile := 0; tile < 27; tile++ {
@@ -1321,24 +1086,8 @@ func (p *policy) terminalDiscard(actions []policyAction, ordinary int) int {
 	var settlementLoss [4]float64
 	for seat := 0; seat < 4; seat++ {
 		ready[seat] = defenseReady(&p.threat, seat)
-		if ready[seat] <= 0 {
-			continue
-		}
-		if p.weights[weightSettlementModel] > 0 {
+		if ready[seat] > 0 {
 			settlementLoss[seat] = p.seatSettlement(seat)
-			continue
-		}
-		mass := 0.0
-		points := 0.0
-		for tile := 0; tile < 27; tile++ {
-			risk := defenseRiskOf(&p.threat, seat, tile)
-			mass += risk.probability
-			points += risk.probability * risk.points
-		}
-		if mass > 0 {
-			settlementLoss[seat] = points / mass
-		} else {
-			settlementLoss[seat] = 1.8 + 2.4*ready[seat]
 		}
 	}
 
@@ -1443,22 +1192,7 @@ func (p *policy) evaluate(hand *handState, protectReady, pongContinuation bool) 
 			payout = p.settlementPayout(hand)
 		}
 		var settlement float64
-		if p.weights[weightSettlementModel] <= 0 {
-			settlement = -p.weights[weightDistance]
-			if distance == 0 {
-				opponentsNotReady := float64(p.active)
-				for seat := 0; seat < 4; seat++ {
-					opponentsNotReady -= defenseReady(&p.threat, seat)
-				}
-				if payout > 0 {
-					settlement = 0.26*math.Log1p(opponentsNotReady*payout) + 0.32*progress
-					if p.weights[weightSettlementPoints] > 0 {
-						payoutPremium := math.Log1p(payout) * (0.36 + 0.18*opponentsNotReady)
-						settlement += p.weights[weightSettlementPoints] * payoutPremium
-					}
-				}
-			}
-		} else if payout > 0 {
+		if payout > 0 {
 			collect := 0.0
 			for seat := 0; seat < 4; seat++ {
 				if seat != p.position.seat && p.position.players[seat].won == 0 {
@@ -1484,32 +1218,6 @@ func (p *policy) discard(hand *handState, tile int, protectReady, pongContinuati
 	hand.change(tile, -1)
 	result := p.evaluate(hand, protectReady, pongContinuation)
 	result.discard = tile
-	if p.weights[weightDefenseFuture] > 0 && result.distance > 0 {
-		mustVoid := p.voidTiles(hand) > 0
-		hasEscape := false
-		escape := 0.0
-		for alternative := 0; alternative < 27; alternative++ {
-			if hand.tiles[alternative] == 0 || (mustVoid && alternative/9 != hand.voidSuit) {
-				continue
-			}
-			risk := defenseDanger(&p.threat, alternative)
-			if !hasEscape || risk < escape {
-				hasEscape = true
-				escape = risk
-			}
-		}
-		if hasEscape {
-			result.score -= p.weights[weightDefenseFuture] * escape
-		}
-	}
-	if p.weights[weightDefenseHighFan] > 0 {
-		highFan := 0.0
-		for seat := 0; seat < 4; seat++ {
-			risk := defenseRiskOf(&p.threat, seat, tile)
-			highFan += risk.probability * math.Max(0, risk.points-4.0)
-		}
-		result.score -= p.weights[weightDefenseHighFan] * highFan
-	}
 	hand.change(tile, 1)
 	urgency := arenaClamp(0.73+0.18*float64(result.distance)-0.015*result.copies, 0.52, 1.30)
 	if p.weights[weightDefense] > 0 {

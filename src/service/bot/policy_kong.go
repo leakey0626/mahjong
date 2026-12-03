@@ -228,10 +228,9 @@ func (p *policy) kong(hand *handState, action policyAction) float64 {
 	}
 	transfer := max(0.0, payments) * refundRisk * 0.6
 	score := value.score +
-		p.weights[weightKongValue]*(math.Log1p(transfer)+p.weights[weightKongLinear]*transfer) +
+		p.weights[weightKongValue]*math.Log1p(transfer) +
 		0.13*float64(arenaIntOf(p.position.wall > 0))
-	continuation := p.weights[weightKongTempo] > 0 || p.weights[weightKongReplacement] > 0 ||
-		p.weights[weightKongRob] > 0 || p.weights[weightRouteActions] > 0
+	continuation := p.weights[weightKongReplacement] > 0 || p.weights[weightRouteActions] > 0
 	if !continuation || p.position.wall <= 0 || p.active == 0 {
 		return score
 	}
@@ -247,7 +246,6 @@ func (p *policy) kong(hand *handState, action policyAction) float64 {
 			replacement *= 0.40
 		}
 	}
-	robLoss := p.weights[weightDefense] * 1.35 * robDanger
 	routeAdjustment := 0.0
 	if p.weights[weightRouteActions] > 0 {
 		after := 0.0
@@ -264,9 +262,9 @@ func (p *policy) kong(hand *handState, action policyAction) float64 {
 		if replacement > 0 {
 			robScale = 0.65
 		}
+		robLoss := p.weights[weightDefense] * 1.35 * robDanger
 		loss := 0.60*math.Max(0, before-after) + robScale*robLoss
 		routeAdjustment = p.weights[weightRouteActions] * arenaClamp(gain-loss, -1.2, 0.48)
 	}
-	return score + p.weights[weightKongTempo]*(replacement-robLoss) +
-		p.weights[weightKongReplacement]*replacement - p.weights[weightKongRob]*robLoss + routeAdjustment
+	return score + p.weights[weightKongReplacement]*replacement + routeAdjustment
 }

@@ -138,13 +138,10 @@ func TestArenaLiveTripletRoutes(t *testing.T) {
 func TestArenaTripletsPotential(t *testing.T) {
 	hand := arenaCountsOf(0, 0, 1, 1, 2, 2, 3, 3, 4, 4)
 	live := arenaCountsOf(0, 0, 1, 1, 2, 2, 3, 3, 4, 4)
-	if got := arenaTripletsPotential(hand, live, 0, -1, 0, 3, 0, 1); got != 0 {
+	routes := arenaLiveTripletRoutes(hand, live, 0, -1, 0)
+	if got := arenaTripletsPotentialRoutes(routes, live, 3, 0, 1); got != 0 {
 		t.Fatalf("potential at empty wall = %v, want 0", got)
 	}
-	if got := arenaTripletsPotential(hand, live, 0, -1, 0, 3, 20, 1); !(got > 0) {
-		t.Fatalf("potential = %v, want positive", got)
-	}
-	routes := arenaLiveTripletRoutes(hand, live, 0, -1, 0)
 	pair := arenaTripletPotentials(routes, live, 3, 20, 1)
 	if pair.all <= 0 || !(pair.pure > pair.all) {
 		t.Fatalf("potential pair = %+v", pair)

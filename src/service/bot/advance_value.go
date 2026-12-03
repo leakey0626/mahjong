@@ -12,7 +12,6 @@ type arenaAdvanceRaceInput struct {
 	missDiscardCost       float64
 	opponentTaxPerCircuit float64
 	checkoutProbability   float64
-	checkoutValue         float64
 	unresolvedValue       float64
 }
 
@@ -20,7 +19,6 @@ type arenaAdvanceRaceResult struct {
 	netValue              float64
 	drawTenpaiProbability float64
 	pongTenpaiProbability float64
-	checkoutProbability   float64
 	unresolvedProbability float64
 	missDiscardCost       float64
 	opponentTax           float64
@@ -30,7 +28,6 @@ type arenaAdvanceRaceResult struct {
 type arenaAdvanceInterval struct {
 	survival   float64
 	pong       float64
-	checkout   float64
 	exposure   float64
 	eventDelay float64
 }
@@ -48,7 +45,7 @@ func arenaOpponentInterval(duration, pong, checkout float64) arenaAdvanceInterva
 				pongShare = 1
 			}
 		}
-		return arenaAdvanceInterval{survival: 0, pong: pongShare, checkout: 1 - pongShare}
+		return arenaAdvanceInterval{pong: pongShare}
 	}
 	pongRate := -math.Log1p(-pong)
 	checkoutRate := -math.Log1p(-checkout)
@@ -66,7 +63,6 @@ func arenaOpponentInterval(duration, pong, checkout float64) arenaAdvanceInterva
 	return arenaAdvanceInterval{
 		survival:   math.Exp(-mass),
 		pong:       pongRate * exposure,
-		checkout:   checkoutRate * exposure,
 		exposure:   exposure,
 		eventDelay: delay,
 	}
@@ -95,7 +91,6 @@ func arenaAdvanceToTenpai(input arenaAdvanceRaceInput) arenaAdvanceRaceResult {
 		}
 		pong := unresolved * interval.pong
 		result.pongTenpaiProbability += pong
-		result.checkoutProbability += unresolved * interval.checkout
 		result.opponentTax += unresolved * interval.exposure * opponentTax
 		tenpaiDelayMass += pong * (from + interval.eventDelay)
 		unresolved *= interval.survival
@@ -118,7 +113,6 @@ func arenaAdvanceToTenpai(input arenaAdvanceRaceInput) arenaAdvanceRaceResult {
 	}
 	result.netValue = result.drawTenpaiProbability*input.drawTenpaiValue +
 		result.pongTenpaiProbability*input.pongTenpaiValue +
-		result.checkoutProbability*input.checkoutValue +
 		unresolved*input.unresolvedValue - result.missDiscardCost - result.opponentTax
 	return result
 }

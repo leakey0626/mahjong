@@ -63,6 +63,13 @@ func TestEngineDeclinesRonForRichTenpai(t *testing.T) {
 	if err != nil || decision.ClaimKind != constant.ClaimKindHu {
 		t.Fatalf("zero win_ev should take the ron: %+v err %v", decision, err)
 	}
+
+	greedy = DefaultConfig()
+	greedy.WaitReceipts = 0
+	decision, err = NewEngine(greedy).Decide(context.Background(), observation)
+	if err != nil || decision.ClaimKind != constant.ClaimKindHu {
+		t.Fatalf("zero wait_receipts should take the ron: %+v err %v", decision, err)
+	}
 }
 
 func TestEngineMandatoryHuOnTurn(t *testing.T) {
@@ -178,9 +185,7 @@ func TestEngineExchangeDecisions(t *testing.T) {
 	}{
 		{"default", DefaultConfig()},
 		{"gift", func() Config { config := DefaultConfig(); config.ExchangeGift = 3; return config }()},
-		{"receiver", func() Config { config := DefaultConfig(); config.ExchangeReceiver = 0.7; return config }()},
 		{"route", func() Config { config := DefaultConfig(); config.ExchangeRoute = 0.9; return config }()},
-		{"rollout", func() Config { config := DefaultConfig(); config.ExchangeRollout = 0.6; return config }()},
 	}
 	for _, test := range configs {
 		t.Run(test.name, func(t *testing.T) {
@@ -229,9 +234,9 @@ func policyNetPlanOf(index int, hand handState, score float64, distance int, cop
 
 func TestPickNetPlanGates(t *testing.T) {
 	weights := DefaultConfig().weights()
-	ready := policyHandStateOf(arenaCountsOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 22))
-	slow := policyHandStateOf(arenaCountsOf(0, 3, 6, 9, 12, 15, 18, 21, 24, 1, 2, 4, 5))
-	if ready.distance() != 0 || slow.distance() <= 1 {
+	ready := policyHandStateOf(arenaCountsOf(0, 1, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 8))
+	slow := policyHandStateOf(arenaCountsOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 22, 23))
+	if ready.distance() != 0 || slow.distance() != 1 {
 		t.Fatalf("setup hands: ready distance %d slow distance %d", ready.distance(), slow.distance())
 	}
 	position := policyNetPlanPosition()
@@ -338,26 +343,32 @@ func TestPickNetPlanGates(t *testing.T) {
 	})
 
 	t.Run("ready risk reverts candidate", func(t *testing.T) {
+		weakReady := policyHandStateOf(arenaCountsOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 22))
 		plans := []policyNetPlan{
-			policyNetPlanOf(0, ready, 1, 0, 4),
+			policyNetPlanOf(0, weakReady, 1, weakReady.distance(), 3),
 			policyNetPlanOf(1, slow, 0.9, slow.distance(), 0),
 		}
 		measure := newPolicy(&position, nil, &weights)
 		measure.initializeNetWorld()
 		diff := measure.planNet(&plans[1]) - measure.planNet(&plans[0])
 		custom := weights
-		custom[weightEVEdge] = diff - 0.5
+		custom[weightEVEdge] = diff / 2
 		if got := newPolicy(&position, nil, &custom).pickNetPlan(0, plans); got != 0 {
 			t.Fatalf("net plan = %d, want the original plan once ready risk applies", got)
+		}
+		plans[0].ordinary.copies = 0
+		if got := newPolicy(&position, nil, &custom).pickNetPlan(0, plans); got != 1 {
+			t.Fatalf("net plan = %d, want the candidate when the original has no live waits", got)
 		}
 	})
 
 	t.Run("exposure risk reverts candidate", func(t *testing.T) {
-		exposed := ready
-		exposed.exposed = 1
+		exposed := policyHandStateOf(arenaCountsOf(0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 9))
+		exposed.declare(0, policyKindPong)
+		exposed.change(9, -1)
 		plans := []policyNetPlan{
 			policyNetPlanOf(0, slow, 1, slow.distance(), 0),
-			policyNetPlanOf(1, exposed, 0.9, 0, 0),
+			policyNetPlanOf(1, exposed, 0.9, exposed.distance(), 0),
 		}
 		measure := newPolicy(&position, nil, &weights)
 		measure.initializeNetWorld()
@@ -367,9 +378,9 @@ func TestPickNetPlanGates(t *testing.T) {
 		if got := newPolicy(&position, nil, &custom).pickNetPlan(0, plans); got != 0 {
 			t.Fatalf("net plan = %d, want the original plan once exposure risk applies", got)
 		}
-		plainPlans := []policyNetPlan{plans[0], policyNetPlanOf(1, ready, 0.9, 0, 0)}
-		if got := newPolicy(&position, nil, &custom).pickNetPlan(0, plainPlans); got != 1 {
-			t.Fatalf("net plan = %d, want the candidate without exposure", got)
+		custom[weightEVExposureEdge] = 0
+		if got := newPolicy(&position, nil, &custom).pickNetPlan(0, plans); got != 1 {
+			t.Fatalf("net plan = %d, want the candidate with the exposure penalty disabled", got)
 		}
 	})
 }

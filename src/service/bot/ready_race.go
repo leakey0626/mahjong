@@ -10,7 +10,6 @@ type readyRaceSeat struct {
 	ronChance        float64
 	ronPoints        float64
 	discardLoss      float64
-	selfDrawChance   float64
 	selfDrawTax      float64
 	settlementPoints float64
 }
@@ -29,26 +28,23 @@ type readyRonPolicy struct {
 	upgradeCopies  [2]float64
 	offers         [27]readyRonOffer
 	count          int
-	allowAfterPass bool
 }
 
 type readyRaceContext struct {
-	self            int
-	next            int
-	wall            int
-	opponents       uint32
-	drawChance      float64
-	drawPoints      float64
-	settlement      float64
-	seats           [4]readyRaceSeat
-	wallReady       bool
-	ronLocked       bool
-	kongReplacement bool
-	ronPolicy       *readyRonPolicy
+	self       int
+	next       int
+	wall       int
+	opponents  uint32
+	drawChance float64
+	drawPoints float64
+	settlement float64
+	seats      [4]readyRaceSeat
+	wallReady  bool
+	ronPolicy  *readyRonPolicy
 }
 
 func readyTakeRon(policy *readyRonPolicy, receipt float64, wall, active, beforeDraw int,
-	readyThreat, continuation, offeredCopy, threatMargin float64) bool {
+	readyThreat, continuation, offeredCopy float64) bool {
 	if policy.aggressiveness <= 0 || receipt <= 0 || receipt > 4 || wall < 12 ||
 		active < 2 || policy.liveCopies-offeredCopy < 2 {
 		return true
@@ -68,7 +64,7 @@ func readyTakeRon(policy *readyRonPolicy, receipt float64, wall, active, beforeD
 		upside := arenaClamp(0.25*(upgrade-required), 0.0, 0.08)
 		aggressiveness *= math.Max(0, 1+policy.routeActions*(upside-0.45*math.Max(shortfall, shortWall)))
 	}
-	return aggressiveness*continuation < receipt+0.20+0.05*receipt+threatMargin
+	return aggressiveness*continuation < receipt+0.20+0.05*receipt
 }
 
 func readyBit(seat int) uint32 {
@@ -102,24 +98,17 @@ type readySeatForecast struct {
 func readyForecast(input readyRaceSeat, maturity float64) readySeatForecast {
 	readyValue := 1 - (1-readyProbability(input.ready))*maturity
 	selfDraw := 0.009 + 0.082*readyValue
-	if input.selfDrawChance >= 0 {
-		selfDraw = readyProbability(input.selfDrawChance)
-	}
 	tax := 3.4 + 3.3*readyValue
 	if input.selfDrawTax >= 0 {
 		tax = input.selfDrawTax
-	}
-	loss := 0.035 + 0.21*readyValue
-	if input.discardLoss >= 0 {
-		loss = input.discardLoss
 	}
 	return readySeatForecast{
 		ready:            readyValue,
 		selfDraw:         selfDraw,
 		selfDrawTax:      tax,
 		receivesOtherRon: 0.005 + 0.038*readyValue,
-		ownDiscardLoss:   loss,
-		ownDiscardWin:    math.Min(0.25, loss/(2.5+2*readyValue)),
+		ownDiscardLoss:   input.discardLoss,
+		ownDiscardWin:    math.Min(0.25, input.discardLoss/(2.5+2*readyValue)),
 		settlementPoints: input.settlementPoints,
 	}
 }
@@ -140,11 +129,7 @@ func readySettlementFor(context *readyRaceContext, opponents uint32, forecasts *
 		if context.wallReady {
 			points += (1 - competitor.ready) * max(0, context.settlement)
 		} else {
-			charge := 1.8 + 2.4*competitor.ready
-			if competitor.settlementPoints > 0 {
-				charge = competitor.settlementPoints
-			}
-			points -= competitor.ready * charge
+			points -= competitor.ready * competitor.settlementPoints
 		}
 	}
 	return points
@@ -193,28 +178,18 @@ func arenaReadyRace(context *readyRaceContext) float64 {
 	drawHit := readyProbability(context.drawChance)
 	drawPoints := max(0, context.drawPoints)
 
-	var previous [16][4][2]float64
+	var previous [16][4]float64
 	end := readyForecasts(context, wall)
 	for mask := opponents; mask != 0; mask = (mask - 1) & opponents {
 		settlement := readySettlementFor(context, mask, &end)
 		for actor := 0; actor < 4; actor++ {
-			previous[mask][actor][0] = settlement
-			previous[mask][actor][1] = settlement
+			previous[mask][actor] = settlement
 		}
 	}
 
-	initialLock := 0
-	if context.ronLocked {
-		initialLock = 1
-	}
 	ronPolicy := context.ronPolicy
-	lockAfterPass := ronPolicy != nil && !ronPolicy.allowAfterPass
-	lastLock := initialLock
-	if lockAfterPass {
-		lastLock = 1
-	}
 	for remaining := 1; remaining <= wall; remaining++ {
-		var current [16][4][2]float64
+		var current [16][4]float64
 		rates := readyForecasts(context, wall-remaining)
 		lastTile := 1.0
 		if remaining == 1 {
@@ -230,19 +205,18 @@ func arenaReadyRace(context *readyRaceContext) float64 {
 					readyThreat += rates[bits.TrailingZeros32(seats)].ready
 				}
 			}
-			playOn := previous[mask][readyNextActive(actors, self)][0]
+			playOn := previous[mask][readyNextActive(actors, self)]
 			afterMiss := playOn
 			directLoss := 0.0
 			for payers := mask; payers != 0; payers &= payers - 1 {
 				seat := bits.TrailingZeros32(payers)
 				remainingOpponents := mask &^ readyBit(seat)
 				next := readyNextActive(remainingOpponents|readyBit(self), self)
-				afterMiss += rates[seat].ownDiscardWin * (previous[remainingOpponents][next][0] - playOn)
+				afterMiss += rates[seat].ownDiscardWin * (previous[remainingOpponents][next] - playOn)
 				directLoss += rates[seat].ownDiscardLoss
 			}
 			onDraw := drawHit*drawPoints*float64(count)*lastTile + (1-drawHit)*(afterMiss-directLoss)
-			current[mask][self][0] = onDraw
-			current[mask][self][1] = onDraw
+			current[mask][self] = onDraw
 
 			for rivals := mask; rivals != 0; rivals &= rivals - 1 {
 				actor := bits.TrailingZeros32(rivals)
@@ -250,68 +224,48 @@ func arenaReadyRace(context *readyRaceContext) float64 {
 				next := readyNextActive(actors, actor)
 				nextAfterDrawWin := readyNextActive(afterWinner|readyBit(self), actor)
 				rate := rates[actor]
-				discardWhenLocked := 0.0
-				for locked := lastLock; locked >= 0; locked-- {
-					sameTable := previous[mask][next][locked]
-					onOpponentDiscard := sameTable
-					for claimers := afterWinner; claimers != 0; claimers &= claimers - 1 {
-						winner := bits.TrailingZeros32(claimers)
-						afterClaim := mask &^ readyBit(winner)
-						nextAfterClaim := readyNextActive(afterClaim|readyBit(self), actor)
-						onOpponentDiscard += rates[winner].receivesOtherRon *
-							(previous[afterClaim][nextAfterClaim][locked] - sameTable)
-					}
-					if locked != 0 {
-						discardWhenLocked = onOpponentDiscard
-					}
-					ron := 0.0
-					if locked == 0 {
-						ron = readyProbability(context.seats[actor].ronChance)
-					}
-					ronPoints := ron * max(0, context.seats[actor].ronPoints)
-					if optionalRon && ron > 0 {
-						beforeDraw := readyBeforeOwnDraw(actors, next, self)
-						scale := ron / context.seats[actor].ronChance
-						ronPoints = 0
-						for index := 0; index < ronPolicy.count; index++ {
-							offer := &ronPolicy.offers[index]
-							chance := offer.chance[actor]
-							if chance <= 0 {
-								continue
-							}
-							afterPass := onOpponentDiscard
-							if lockAfterPass {
-								afterPass = discardWhenLocked
-							}
-							if offer.points <= 4 && beforeDraw < remaining-1 {
-								afterPass -= readyOfferedCopyDrawCost(ronPolicy, offer, drawHit*drawPoints, count)
-							}
-							if readyTakeRon(ronPolicy, offer.points, remaining-1, count, beforeDraw, readyThreat, afterPass, offer.copyWeight, 0) {
-								ronPoints += chance * offer.points
-							} else {
-								ronPoints += chance * afterPass
-							}
-						}
-						ronPoints *= scale
-					}
-					current[mask][actor][locked] = rate.selfDraw*(previous[afterWinner][nextAfterDrawWin][locked]-
-						rate.selfDrawTax*lastTile) + (1-rate.selfDraw)*(ronPoints+
-						(1-ron)*onOpponentDiscard)
+				sameTable := previous[mask][next]
+				onOpponentDiscard := sameTable
+				for claimers := afterWinner; claimers != 0; claimers &= claimers - 1 {
+					winner := bits.TrailingZeros32(claimers)
+					afterClaim := mask &^ readyBit(winner)
+					nextAfterClaim := readyNextActive(afterClaim|readyBit(self), actor)
+					onOpponentDiscard += rates[winner].receivesOtherRon *
+						(previous[afterClaim][nextAfterClaim] - sameTable)
 				}
+				ron := readyProbability(context.seats[actor].ronChance)
+				ronPoints := ron * max(0, context.seats[actor].ronPoints)
+				if optionalRon && ron > 0 {
+					beforeDraw := readyBeforeOwnDraw(actors, next, self)
+					scale := ron / context.seats[actor].ronChance
+					ronPoints = 0
+					for index := 0; index < ronPolicy.count; index++ {
+						offer := &ronPolicy.offers[index]
+						chance := offer.chance[actor]
+						if chance <= 0 {
+							continue
+						}
+						afterPass := onOpponentDiscard
+						if offer.points <= 4 && beforeDraw < remaining-1 {
+							afterPass -= readyOfferedCopyDrawCost(ronPolicy, offer, drawHit*drawPoints, count)
+						}
+						if readyTakeRon(ronPolicy, offer.points, remaining-1, count, beforeDraw, readyThreat, afterPass, offer.copyWeight) {
+							ronPoints += chance * offer.points
+						} else {
+							ronPoints += chance * afterPass
+						}
+					}
+					ronPoints *= scale
+				}
+				current[mask][actor] = rate.selfDraw*(previous[afterWinner][nextAfterDrawWin]-
+					rate.selfDrawTax*lastTile) + (1-rate.selfDraw)*(ronPoints+
+					(1-ron)*onOpponentDiscard)
 			}
 		}
 		previous = current
 	}
 
-	score := previous[opponents][first][initialLock]
-	if wall > 0 && first == self && context.kongReplacement {
-		factor := 1.0
-		if wall == 1 {
-			factor = 2
-		}
-		score += drawHit * drawPoints * float64(bits.OnesCount32(opponents)) * factor
-	}
-	return score
+	return previous[opponents][first]
 }
 
 func arenaReadyQuick(context *readyRaceContext) float64 {
@@ -356,7 +310,7 @@ func arenaReadyQuick(context *readyRaceContext) float64 {
 		ownMissLoss += present[seat] * midpoint[seat].ownDiscardLoss
 		ownInitialLoss += initial[seat].ownDiscardLoss
 	}
-	action := func(actor int, locked bool, fan float64, immediate bool) readyStep {
+	action := func(actor int, fan float64, immediate bool) readyStep {
 		if actor == self {
 			countValue := payers
 			loss := ownMissLoss
@@ -372,10 +326,7 @@ func arenaReadyQuick(context *readyRaceContext) float64 {
 			rate = initial[actor]
 			isPresent = 1
 		}
-		ron := 0.0
-		if !locked {
-			ron = isPresent * (1 - rate.selfDraw) * readyProbability(context.seats[actor].ronChance)
-		}
+		ron := isPresent * (1 - rate.selfDraw) * readyProbability(context.seats[actor].ronChance)
 		return readyStep{
 			score:    ron*max(0, context.seats[actor].ronPoints) - isPresent*rate.selfDraw*rate.selfDrawTax*fan,
 			survives: 1 - ron,
@@ -385,22 +336,14 @@ func arenaReadyQuick(context *readyRaceContext) float64 {
 	total := readyStep{survives: 1}
 	normalCycle := readyStep{survives: 1}
 	actor := first
-	lockedNow := context.ronLocked
 	for move := 0; move < cycle; move++ {
 		last := move+1 == wall
-		replacement := move == 0 && actor == self && context.kongReplacement
 		fan := 1.0
 		if last {
 			fan *= 2
 		}
-		if replacement {
-			fan *= 2
-		}
-		total.append(action(actor, lockedNow, fan, move == 0))
-		normalCycle.append(action(actor, false, 1, false))
-		if actor == self {
-			lockedNow = false
-		}
+		total.append(action(actor, fan, move == 0))
+		normalCycle.append(action(actor, 1, false))
 		actor = readyNextActive(full, actor)
 	}
 
@@ -424,7 +367,7 @@ func arenaReadyQuick(context *readyRaceContext) float64 {
 		if move+1 == tail {
 			fan = 2
 		}
-		total.append(action(actor, false, fan, false))
+		total.append(action(actor, fan, false))
 		actor = readyNextActive(full, actor)
 	}
 

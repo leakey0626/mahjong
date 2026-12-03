@@ -42,10 +42,6 @@ func (p *policy) routeForecast(next, wall int, probability float64) arenaAdvance
 	for seat := 0; seat < 4; seat++ {
 		ready += p.netSeats[seat].ready
 	}
-	missScale := p.weights[weightEVRisk]
-	if p.weights[weightEVModel] > 0 {
-		missScale = 1
-	}
 	checkout := 0.009 + 0.009*ready
 	if p.active == 1 {
 		checkout = 0.013 + 0.095*ready
@@ -54,7 +50,7 @@ func (p *policy) routeForecast(next, wall int, probability float64) arenaAdvance
 		cycles:                float64(wall) / float64(actors),
 		firstDrawDelay:        float64(beforeDraw) / float64(actors),
 		drawProbability:       probability,
-		missDiscardCost:       p.futureMissCost * missScale,
+		missDiscardCost:       p.futureMissCost,
 		opponentTaxPerCircuit: p.forecastTax,
 		checkoutProbability:   checkout,
 		unresolvedValue:       -p.unresolvedCharge,
@@ -260,7 +256,6 @@ func (p *policy) upgradeReady(hand *handState, route policyUpgradeRoute, wall, o
 	}
 	ronPolicy.aggressiveness = 1
 	ronPolicy.routeActions = 0
-	ronPolicy.allowAfterPass = p.weights[weightAllowRonAfterPass] > 0
 	elapsed := p.position.wall - wall
 	circuits := float64(elapsed) / float64(p.active+1)
 	midpoint := readyForecasts(&context, elapsed/2)
@@ -339,10 +334,7 @@ func (p *policy) upgradeContinuation(hand *handState, route policyUpgradeRoute, 
 				rate := 0.0
 				for seats := p.opponents; seats != 0; seats &= seats - 1 {
 					seat := bits.TrailingZeros32(seats)
-					turnRate := 1.0
-					if p.weights[weightEVModel] > 0 {
-						turnRate = 1 - 0.14*p.netSeats[seat].ready
-					}
+					turnRate := 1 - 0.14*p.netSeats[seat].ready
 					rate += turnRate * p.releaseBySeat[seat][tile] * p.upgradeReleaseFraction(seat, tile, used)
 				}
 				if rate > 0 {
@@ -426,16 +418,8 @@ func (p *policy) chooseSelfDraw(actions []policyAction, win int) int {
 
 	read := p.weights[weightSelfDrawRead]
 	if read > 0 {
-		p.threat.readStrength = math.Max(p.threat.readStrength, read)
-		p.threat.opponents[p.position.seat].dingque = p.hand.voidSuit
-		defenseInferSuits(&p.threat)
-		var concealed [4]int
-		for seat := 0; seat < 4; seat++ {
-			concealed[seat] = p.position.players[seat].concealedCount
-		}
-		p.drawBias = arenaWallBias(&p.threat, p.available, concealed,
-			math.Max(p.weights[weightReadWall], read), p.weights[weightReadStock] > 0)
-		p.offeredDiscardRate(0, read)
+		p.threat.readStrength = read
+		p.updateWallBias(math.Max(p.weights[weightReadWall], read))
 	}
 	p.initializeNetWorld()
 
@@ -447,14 +431,8 @@ func (p *policy) chooseSelfDraw(actions []policyAction, win int) int {
 		{pattern: upgradePatternTriplets, suit: -1},
 		{pattern: upgradePatternSevenPairs, suit: -1},
 	}
-	postureThreat := 0.0
-	for seats := p.opponents; seats != 0; seats &= seats - 1 {
-		seat := bits.TrailingZeros32(seats)
-		postureThreat += p.netSeats[seat].ready * p.intrinsicThreat(seat)
-	}
 	best := win
-	bestPoints := float64(multiplier)*float64(p.active) + p.weights[weightSelfDrawMargin] +
-		p.weights[weightThreatPosture]*postureThreat/math.Max(1, float64(p.active))
+	bestPoints := float64(multiplier)*float64(p.active) + p.weights[weightSelfDrawMargin]
 	for index := 0; index < len(actions); index++ {
 		if actions[index].kind != policyKindDiscard {
 			continue
