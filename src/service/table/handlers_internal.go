@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	botDecisionTimeout       = 5500 * time.Millisecond
+	botDecisionTimeout       = 20 * time.Second
 	releaseRetryDelaySeconds = int64(5)
 )
 
