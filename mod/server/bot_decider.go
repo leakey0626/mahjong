@@ -10,12 +10,12 @@ import (
 
 type systemBotDecider struct {
 	profiles     *botprofile.Store
-	settlement   bot.Decider
+	sTier        bot.Decider
 	balanced     *bot.Engine
 	handBuilding *bot.Engine
 }
 
-func newSystemBotDecider(profiles *botprofile.Store, settlement bot.Decider, balanced *bot.Engine) *systemBotDecider {
+func newSystemBotDecider(profiles *botprofile.Store, sTier bot.Decider, balanced *bot.Engine) *systemBotDecider {
 	handBuilding := bot.DefaultConfig()
 	handBuilding.Fan = 1.35
 	handBuilding.Pure = 2.60
@@ -24,7 +24,7 @@ func newSystemBotDecider(profiles *botprofile.Store, settlement bot.Decider, bal
 
 	return &systemBotDecider{
 		profiles:     profiles,
-		settlement:   settlement,
+		sTier:        sTier,
 		balanced:     balanced,
 		handBuilding: bot.NewBalancedEngine(handBuilding),
 	}
@@ -35,7 +35,7 @@ func (d *systemBotDecider) Decide(ctx context.Context, observation bot.Observati
 	if profile != nil {
 		switch profile.Tier {
 		case constant.BotTierS:
-			return d.settlement.Decide(ctx, observation)
+			return d.sTier.Decide(ctx, observation)
 		case constant.BotTierB:
 			return d.handBuilding.Decide(ctx, observation)
 		}

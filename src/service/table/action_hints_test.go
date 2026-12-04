@@ -12,6 +12,7 @@ import (
 	"mahjong/src/domain/entity"
 	"mahjong/src/domain/value"
 	"mahjong/src/service/bot"
+	"mahjong/src/service/bot/discardroutepreservation"
 )
 
 type hintScript struct {
@@ -232,6 +233,28 @@ func TestActionHintCoversExchangeDingqueAndTurn(t *testing.T) {
 		t.Fatalf("next turn hint = %+v", nextHint)
 	}
 	expectNoActionHint(t, actor, 100)
+}
+
+func TestActionHintUsesDiscardRoutePreservation(t *testing.T) {
+	wall := claimRiggedWall(t, claimHands(t,
+		claimPongDealerHand,
+		"4779w13447t1688o",
+		claimTongHandA,
+		"1o2o2o3o3o4o4o5o8o8o9o9o9o",
+	), claimTile(constant.SuitTiao, 9))
+	env := newSichuanClaimEnv(t, wall)
+	env.deps.HintDecider = discardroutepreservation.New()
+	actor, _ := env.newActor(100, 0)
+	for _, userId := range []int64{101, 102, 103} {
+		requireNoError(t, actor.handleJoinSeat(context.Background(), userId, nil, actor.deps.Now()))
+	}
+	startLegacyActorHand(t, actor)
+	startActor(t, actor)
+
+	view := waitActionHint(t, actor, 101, hintMatchTask(constant.HintTaskDingque))
+	if got := view.Hand.ActionHint.Suit; got != constant.SuitTong {
+		t.Fatalf("dingque hint = %v, want %v for discard-route-preservation", got, constant.SuitTong)
+	}
 }
 
 func TestActionHintIsPrivateToActingHuman(t *testing.T) {

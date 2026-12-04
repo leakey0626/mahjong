@@ -88,7 +88,7 @@ func TestSystemBotDeciderClaimStyle(t *testing.T) {
 				decision, err := decider.Decide(context.Background(), observation)
 				if test.tier == constant.BotTierS {
 					if !errors.Is(err, bot.ErrNotImplemented) {
-						t.Fatalf("claim on %v = %+v, %v, want settlement engine stub", claim.offer, decision, err)
+						t.Fatalf("claim on %v = %+v, %v, want S-tier engine stub", claim.offer, decision, err)
 					}
 					continue
 				}

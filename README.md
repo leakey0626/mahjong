@@ -14,7 +14,7 @@
 - **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；房主离开时转移房主；最后一名真人离开自动收桌，进行中的手只结算已发生的得分。
 - **规则引擎**：`src/domain/rule` 的 `Sichuan` 无状态实现完整血战规则，生产由 `mod/server` 注入；`Stub` 保留作为测试默认。
 - **机器人**：Actor 通过 `Observe` 收集该座位可见的牌局信息，异步调用该机器人等级的决策引擎。引擎失败或超时时按规则兜底，定缺选最少的花色，出牌优先缺门或刚摸的牌，有胡先胡。
-- **打法提示**：真人可行动时，Actor 复用 S 级的 `decision-route-settlement` 引擎，在 250ms 预算内异步计算建议。提示只写进本人视图的 `hand.action_hint`，不发事件、不推进 `seq`。行动者、阶段、回合或鸣牌窗口变更后提示立即失效。超时、报错或校验不通过时省略提示。`Deps.HintDecider` 为 nil 时关闭此功能。
+- **打法提示**：真人可行动时，Actor 直接调用 S 级机器人共用的 `discard-route-preservation` 引擎实例，在 250ms 预算内异步计算建议。提示只写进本人视图的 `hand.action_hint`，不发事件、不推进 `seq`。行动者、阶段、回合或鸣牌窗口变更后提示立即失效。超时、报错或校验不通过时省略提示。`Deps.HintDecider` 为 nil 时关闭此功能。
 
 ## 四川规则与计分
 
@@ -50,13 +50,13 @@
 
 | 等级 | 机器人 | 决策引擎 |
 |---|---|---|
-| S | 鹅、团子、猫咪 | `mahjong-bot-debugger` 默认模型 `decision-route-settlement` |
+| S | 鹅、团子、猫咪 | `mahjong-bot-debugger` 默认模型 `discard-route-preservation` |
 | A | 噜噜、犇犇、小猪 | 均衡型，使用默认参数与自适应弃牌搜索 |
 | B | 小灰、小黄、小鹅 | 做牌型，沿用较高的 `fan`、`pure`、`pairs`、`triplet_follow` 权重 |
 
 服务启动时补齐系统档案。原有机器人的账号编号和历史积分继续对应原来的身份。`GET /system-bots` 返回编号、用户 ID、昵称、头像和等级。
 
-S 级引擎为普通弃牌搜索多种成牌路线并估算预期结算分。换三张和定缺共用模拟来牌后的全牌型评分。鸣牌时比较接胡、过牌或碰杠后继续打的预期收益。
+S 级引擎用全牌型搜索，结合余墙、可用牌和点炮风险，比较普通弃牌与清一色、碰碰胡等可行路线的预期结算分。
 
 各级共用 `Observation`，其中包括自己的手牌与刚摸的牌、换出的牌、公开副露、定缺、弃牌历史、手牌张数和账本，不读取其他玩家的暗牌或牌墙顺序。引擎报错、超时或返回非法动作时，Actor 执行兜底动作。
 
@@ -94,7 +94,7 @@ src/
   service/table            多桌 Manager、每桌 Actor、投影器
   service/hand             手牌流程、鸣牌窗口与结算接线
   service/bot              机器人观察、决策接口和 A/B 级引擎
-  service/bot/decisionroutesettlement  S 级机器人和打法提示引擎
+  service/bot/discardroutepreservation  S 级机器人和打法提示引擎
   service/bot/arena        无头对局与配对评测夹具
 ```
 
