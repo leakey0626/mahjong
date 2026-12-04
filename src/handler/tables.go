@@ -73,6 +73,7 @@ func (h *Handler) SystemBots(w http.ResponseWriter, r *http.Request) {
 			UserId: botprofile.BotUserId(bot.BotID),
 			Name:   bot.Name,
 			Avatar: bot.Avatar,
+			Tier:   string(bot.Tier),
 		})
 	}
 	h.writeResponse(w, r, resp)

@@ -142,6 +142,9 @@ func (a *Actor) launchActionHint(ctx context.Context, current *entity.Hand, seat
 		event := internalEvent{kind: internalKindActionHint, seat: seat, hint: turn}
 		decideCtx, decideCancel := context.WithTimeout(hintCtx, actionHintBudget)
 		event.decision, event.err = decideBot(decideCtx, decider, observation)
+		if event.err == nil {
+			event.err = decideCtx.Err()
+		}
 		decideCancel()
 		select {
 		case a.internals <- event:

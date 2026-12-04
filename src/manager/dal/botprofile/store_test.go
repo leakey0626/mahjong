@@ -1,34 +1,39 @@
 package botprofile
 
-import "testing"
+import (
+	"testing"
+
+	"mahjong/src/constant"
+)
 
 func TestIdentities(t *testing.T) {
-	want := []string{"团子", "猫咪", "鹅", "噜噜", "小猪", "犇犇"}
-	avatars := []string{"golden-dog", "telescope-cat", "pointing-penguin", "orange-plush", "pig-with-fish", "cow-handshake"}
-	identities := Identities()
+	want := []struct {
+		name   string
+		avatar string
+		tier   constant.BotTier
+	}{
+		{"团子", "golden-dog", constant.BotTierS},
+		{"猫咪", "telescope-cat", constant.BotTierS},
+		{"鹅", "pointing-penguin", constant.BotTierS},
+		{"噜噜", "orange-plush", constant.BotTierA},
+		{"小猪", "pig-with-fish", constant.BotTierA},
+		{"犇犇", "cow-handshake", constant.BotTierA},
+		{"小鹅", "scarf-penguin", constant.BotTierB},
+		{"小灰", "smiling-gray-cat", constant.BotTierB},
+		{"小黄", "thinking-face", constant.BotTierB},
+	}
 	store := New()
-	if len(identities) != len(want) {
-		t.Fatalf("identities = %d, want %d", len(identities), len(want))
+	list := store.List()
+	if len(list) != len(want) {
+		t.Fatalf("identities = %d, want %d", len(list), len(want))
 	}
-	for index, bot := range identities {
-		if bot.Name != want[index] {
-			t.Fatalf("bot %d name = %q, want %q", bot.BotID, bot.Name, want[index])
+	for index, bot := range list {
+		expected := want[index]
+		if bot.BotID != int64(index+1) || bot.Name != expected.name || bot.Avatar != expected.avatar || bot.Tier != expected.tier {
+			t.Fatalf("bot %d = %+v, want %+v", index+1, bot, expected)
 		}
-		if bot.Avatar != avatars[index] {
-			t.Fatalf("bot %d avatar = %q, want %q", bot.BotID, bot.Avatar, avatars[index])
-		}
-		if bot.BotID != int64(index+1) {
-			t.Fatalf("bot %d has id %d", index, bot.BotID)
-		}
-		if profile := store.ByUserId(BotUserId(bot.BotID)); profile == nil || profile.Name != want[index] {
+		if profile := store.ByUserId(BotUserId(bot.BotID)); profile != bot {
 			t.Fatalf("lookup bot %d = %+v", bot.BotID, profile)
-		}
-	}
-	for _, oldName := range []string{"小满", "阿竹", "老井"} {
-		for _, bot := range Identities() {
-			if bot.Name == oldName {
-				t.Fatalf("stale bot name %q", oldName)
-			}
 		}
 	}
 }

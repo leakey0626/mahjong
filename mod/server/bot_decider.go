@@ -9,39 +9,36 @@ import (
 )
 
 type systemBotDecider struct {
+	profiles     *botprofile.Store
+	settlement   bot.Decider
 	balanced     *bot.Engine
 	handBuilding *bot.Engine
-	fastAttack   *bot.Engine
 }
 
-func newSystemBotDecider(balanced *bot.Engine) *systemBotDecider {
+func newSystemBotDecider(profiles *botprofile.Store, settlement bot.Decider, balanced *bot.Engine) *systemBotDecider {
 	handBuilding := bot.DefaultConfig()
 	handBuilding.Fan = 1.35
 	handBuilding.Pure = 2.60
 	handBuilding.Pairs = 1.10
 	handBuilding.TripletFollow = 1.65
 
-	fastAttack := bot.DefaultConfig()
-	fastAttack.Distance = 1.36
-	fastAttack.Acceptance = 0.68
-	fastAttack.Pong = 0.34
-	fastAttack.Kong = 0.80
-	fastAttack.Pure = 1.85
-
 	return &systemBotDecider{
+		profiles:     profiles,
+		settlement:   settlement,
 		balanced:     balanced,
 		handBuilding: bot.NewBalancedEngine(handBuilding),
-		fastAttack:   bot.NewBalancedEngine(fastAttack),
 	}
 }
 
 func (d *systemBotDecider) Decide(ctx context.Context, observation bot.Observation) (bot.Decision, error) {
-	engine := d.balanced
-	switch observation.UserId - constant.BotUserIDBase {
-	case botprofile.BotIDCat, botprofile.BotIDPig:
-		engine = d.handBuilding
-	case botprofile.BotIDGoose, botprofile.BotIDBenben:
-		engine = d.fastAttack
+	profile := d.profiles.ByUserId(observation.UserId)
+	if profile != nil {
+		switch profile.Tier {
+		case constant.BotTierS:
+			return d.settlement.Decide(ctx, observation)
+		case constant.BotTierB:
+			return d.handBuilding.Decide(ctx, observation)
+		}
 	}
-	return engine.Decide(ctx, observation)
+	return d.balanced.Decide(ctx, observation)
 }

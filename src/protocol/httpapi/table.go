@@ -58,6 +58,7 @@ type SystemBotDTO struct {
 	UserId int64  `json:"user_id"`
 	Name   string `json:"name"`
 	Avatar string `json:"avatar"`
+	Tier   string `json:"tier"`
 }
 
 // SystemBotsResponse 是系统机器人列表。

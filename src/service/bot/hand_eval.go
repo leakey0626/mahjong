@@ -1,6 +1,6 @@
 package bot
 
-import "sync"
+import "mahjong/src/service/bot/internal/handprofile"
 
 type arenaCounts [27]int
 
@@ -9,101 +9,17 @@ type arenaSuitCodes [3]int
 const (
 	arenaUnreachable  = 15
 	arenaRankCount    = 9
-	arenaSuitStates   = 1953125
-	arenaTableLanes   = 50
 	arenaMeldsPerHand = 4
 )
 
 var arenaPowersOfFive = [arenaRankCount]int{1, 5, 25, 125, 625, 3125, 15625, 78125, 390625}
 
-const (
-	arenaLaneOnes   = (uint64(1)<<arenaTableLanes - 1) / 31
-	arenaLaneGuards = arenaLaneOnes * 16
-	arenaLaneValues = arenaLaneOnes * 15
-)
-
-func arenaLaneMinimum(first, second uint64) uint64 {
-	comparison := ((first | arenaLaneGuards) - second) & arenaLaneGuards
-	takeSecond := comparison - (comparison >> 4)
-	return (first &^ takeSecond) | (second & takeSecond)
-}
-
 func arenaLaneDistance(profile uint64, melds, pair int) int {
 	return int((profile >> uint(10*melds+5*pair)) & 15)
 }
 
-var (
-	arenaTableOnce   sync.Once
-	arenaTableValues []uint64
-)
-
 func arenaSuitTable() []uint64 {
-	arenaTableOnce.Do(func() { arenaTableValues = buildArenaSuitTable() })
-	return arenaTableValues
-}
-
-func buildArenaSuitTable() []uint64 {
-	values := make([]uint64, arenaSuitStates)
-	for index := range values {
-		values[index] = arenaLaneValues
-	}
-	var counts [arenaRankCount]int
-	arenaAddTargets(values, &counts, 0, 0, 0, 0)
-	for rank := 0; rank < arenaRankCount; rank++ {
-		counts[rank] = 2
-		arenaAddTargets(values, &counts, 2*arenaPowersOfFive[rank], 0, 0, 1)
-		counts[rank] = 0
-	}
-	for rank := 0; rank < arenaRankCount; rank++ {
-		stride := arenaPowersOfFive[rank]
-		for block := 0; block < arenaSuitStates; block += 5 * stride {
-			for rankCount := 1; rankCount <= 4; rankCount++ {
-				current := block + rankCount*stride
-				previous := current - stride
-				for offset := 0; offset < stride; offset++ {
-					values[current+offset] = arenaLaneMinimum(values[current+offset], values[previous+offset])
-				}
-			}
-			for rankCount := 3; rankCount >= 0; rankCount-- {
-				current := block + rankCount*stride
-				next := current + stride
-				for offset := 0; offset < stride; offset++ {
-					values[current+offset] = arenaLaneMinimum(values[current+offset], values[next+offset]+arenaLaneOnes)
-				}
-			}
-		}
-	}
-	return values
-}
-
-func arenaAddTargets(values []uint64, counts *[arenaRankCount]int, code, startMeld, melds, pair int) {
-	values[code] &^= uint64(15) << uint(10*melds+5*pair)
-	if melds == arenaMeldsPerHand {
-		return
-	}
-	for next := startMeld; next < 2*arenaRankCount-2; next++ {
-		if next < arenaRankCount {
-			if counts[next] > 1 {
-				continue
-			}
-			counts[next] += 3
-			arenaAddTargets(values, counts, code+3*arenaPowersOfFive[next], next, melds+1, pair)
-			counts[next] -= 3
-			continue
-		}
-		rank := next - arenaRankCount
-		if counts[rank] == 4 || counts[rank+1] == 4 || counts[rank+2] == 4 {
-			continue
-		}
-		counts[rank]++
-		counts[rank+1]++
-		counts[rank+2]++
-		meldCode := arenaPowersOfFive[rank] + arenaPowersOfFive[rank+1] + arenaPowersOfFive[rank+2]
-		arenaAddTargets(values, counts, code+meldCode, next, melds+1, pair)
-		counts[rank]--
-		counts[rank+1]--
-		counts[rank+2]--
-	}
+	return handprofile.Table()
 }
 
 func arenaEncode(counts arenaCounts) arenaSuitCodes {

@@ -12,6 +12,15 @@ const (
 	BotUserIDBase int64 = 1_000_000_000_000
 )
 
+// BotTier 是系统机器人的评级。
+type BotTier string
+
+const (
+	BotTierS BotTier = "S"
+	BotTierA BotTier = "A"
+	BotTierB BotTier = "B"
+)
+
 // 对局各阶段的固定时限，单位为秒。
 const (
 	DiceTimeoutSeconds     = 15

@@ -180,14 +180,6 @@ func TestEngineDecisionLatency(t *testing.T) {
 	}
 }
 
-func BenchmarkSuitTableBuild(b *testing.B) {
-	for index := 0; index < b.N; index++ {
-		if table := buildArenaSuitTable(); len(table) != arenaSuitStates {
-			b.Fatalf("suit table size = %d", len(table))
-		}
-	}
-}
-
 func benchmarkEngineDecide(b *testing.B, observation Observation) {
 	engine := NewEngine(DefaultConfig())
 	ctx := context.Background()

@@ -726,7 +726,7 @@ func TestSystemBotsEndpoint(t *testing.T) {
 	for index, profile := range want {
 		bot := resp.Bots[index]
 		if bot.BotId != profile.BotID || bot.UserId != constant.BotUserIDBase+profile.BotID ||
-			bot.Name != profile.Name || bot.Avatar != profile.Avatar {
+			bot.Name != profile.Name || bot.Avatar != profile.Avatar || bot.Tier != string(profile.Tier) {
 			t.Fatalf("bot %d = %+v, want %+v", index, bot, profile)
 		}
 	}

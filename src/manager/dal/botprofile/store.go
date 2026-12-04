@@ -7,12 +7,15 @@ import (
 
 // 固定编号用于数据库档案和牌桌命令。
 const (
-	BotIDTuanzi int64 = 1
-	BotIDCat    int64 = 2
-	BotIDGoose  int64 = 3
-	BotIDLulu   int64 = 4
-	BotIDPig    int64 = 5
-	BotIDBenben int64 = 6
+	BotIDTuanzi       int64 = 1
+	BotIDCat          int64 = 2
+	BotIDGoose        int64 = 3
+	BotIDLulu         int64 = 4
+	BotIDPig          int64 = 5
+	BotIDBenben       int64 = 6
+	BotIDLittleGoose  int64 = 7
+	BotIDLittleGray   int64 = 8
+	BotIDLittleYellow int64 = 9
 )
 
 // Store 是只读的系统机器人档案。
@@ -24,12 +27,15 @@ type Store struct {
 // Identities 返回系统机器人的固定身份，用于初始化 system_bots 表。
 func Identities() []*entity.SystemBot {
 	return []*entity.SystemBot{
-		{BotID: BotIDTuanzi, Name: "团子", Avatar: "golden-dog"},
-		{BotID: BotIDCat, Name: "猫咪", Avatar: "telescope-cat"},
-		{BotID: BotIDGoose, Name: "鹅", Avatar: "pointing-penguin"},
-		{BotID: BotIDLulu, Name: "噜噜", Avatar: "orange-plush"},
-		{BotID: BotIDPig, Name: "小猪", Avatar: "pig-with-fish"},
-		{BotID: BotIDBenben, Name: "犇犇", Avatar: "cow-handshake"},
+		{BotID: BotIDTuanzi, Name: "团子", Avatar: "golden-dog", Tier: constant.BotTierS},
+		{BotID: BotIDCat, Name: "猫咪", Avatar: "telescope-cat", Tier: constant.BotTierS},
+		{BotID: BotIDGoose, Name: "鹅", Avatar: "pointing-penguin", Tier: constant.BotTierS},
+		{BotID: BotIDLulu, Name: "噜噜", Avatar: "orange-plush", Tier: constant.BotTierA},
+		{BotID: BotIDPig, Name: "小猪", Avatar: "pig-with-fish", Tier: constant.BotTierA},
+		{BotID: BotIDBenben, Name: "犇犇", Avatar: "cow-handshake", Tier: constant.BotTierA},
+		{BotID: BotIDLittleGoose, Name: "小鹅", Avatar: "scarf-penguin", Tier: constant.BotTierB},
+		{BotID: BotIDLittleGray, Name: "小灰", Avatar: "smiling-gray-cat", Tier: constant.BotTierB},
+		{BotID: BotIDLittleYellow, Name: "小黄", Avatar: "thinking-face", Tier: constant.BotTierB},
 	}
 }
 

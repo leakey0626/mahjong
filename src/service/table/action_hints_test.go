@@ -306,6 +306,26 @@ func TestActionHintDiscardsLateDecisionAfterTurnChange(t *testing.T) {
 	expectNoActionHint(t, actor, 100)
 }
 
+func TestActionHintRejectsDecisionAfterBudget(t *testing.T) {
+	script := &hintScript{decide: func(ctx context.Context, _ bot.Observation) (bot.Decision, error) {
+		<-ctx.Done()
+		return bot.Decision{Kind: bot.TaskKindDingque, Suit: constant.SuitWan}, nil
+	}}
+	actor := &Actor{
+		deps:      Deps{HintDecider: script},
+		internals: make(chan internalEvent, 1),
+	}
+	actor.launchActionHint(context.Background(), nil, 0, actionHintKey{task: bot.TaskKindDingque})
+	select {
+	case event := <-actor.internals:
+		if !errors.Is(event.err, context.DeadlineExceeded) {
+			t.Fatalf("late decision error = %v, want deadline exceeded", event.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("hint worker did not return")
+	}
+}
+
 func TestActionHintRejectsIllegalDecisions(t *testing.T) {
 	cases := []struct {
 		name   string

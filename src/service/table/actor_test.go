@@ -190,7 +190,7 @@ func TestActorSeatedPlayerManagesBotsByIdentity(t *testing.T) {
 	actor, _ := env.newActor(100, 1)
 	startActor(t, actor)
 
-	add := &value.AddBotCommand{BotId: botprofile.BotIDBenben}
+	add := &value.AddBotCommand{BotId: botprofile.BotIDLittleYellow}
 	botUserId := botprofile.BotUserId(add.BotId)
 	remove := &value.RemoveBotCommand{BotUserId: botUserId, SeatIndex: 1}
 	_, err := submitActor(t, actor, 300, 1, add)
@@ -202,7 +202,8 @@ func TestActorSeatedPlayerManagesBotsByIdentity(t *testing.T) {
 	requireNoError(t, err)
 	added, err := submitActor(t, actor, 200, 2, add)
 	requireNoError(t, err)
-	if seat := added.View.Seats[3]; seat.UserId != botUserId || !seat.IsBot {
+	if seat := added.View.Seats[3]; seat.UserId != botUserId || !seat.IsBot ||
+		seat.Nickname != "小黄" || seat.Avatar != "thinking-face" {
 		t.Fatalf("added seat = %+v", seat)
 	}
 	removed, err := submitActor(t, actor, 200, 3, remove)

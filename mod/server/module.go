@@ -18,6 +18,7 @@ import (
 	"mahjong/src/manager/dal/storage"
 	"mahjong/src/service/auth"
 	"mahjong/src/service/bot"
+	"mahjong/src/service/bot/decisionroutesettlement"
 	"mahjong/src/service/login"
 	"mahjong/src/service/table"
 )
@@ -90,13 +91,14 @@ func (m *Module) Init() error {
 	}
 
 	rules := rule.NewSichuan()
-	engine := bot.NewBalancedEngine(bot.DefaultConfig())
+	balanced := bot.NewBalancedEngine(bot.DefaultConfig())
+	settlement := decisionroutesettlement.New()
 	manager := table.NewManager(table.Deps{
 		TableIdFloor: tableIdFloor,
 		LoadConfig:   settings.Load,
 		Rules:        rules,
-		BotDecider:   newSystemBotDecider(engine),
-		HintDecider:  engine,
+		BotDecider:   newSystemBotDecider(bundle.Profiles, settlement, balanced),
+		HintDecider:  settlement,
 		BotAdvanced:  true,
 		BotProfiles:  bundle.Profiles,
 		LoadUsers:    bundle.Core.Users().MGetByIds,
