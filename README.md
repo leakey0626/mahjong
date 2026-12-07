@@ -14,7 +14,7 @@
 - **座位生命周期**：手内离座转 `PendingLeave`，由计时器加速代打，本手结束后释放；断线超过宽限走同一路径；房主离开时转移房主；最后一名真人离开自动收桌，进行中的手只结算已发生的得分。
 - **规则引擎**：`src/domain/rule` 的 `Sichuan` 无状态实现完整血战规则，生产由 `mod/server` 注入；`Stub` 保留作为测试默认。
 - **机器人**：Actor 通过 `Observe` 收集该座位可见的牌局信息，异步调用该机器人等级的决策引擎。引擎失败或超时时按规则兜底，定缺选最少的花色，出牌优先缺门或刚摸的牌，有胡先胡。
-- **打法提示**：真人可行动时，Actor 直接调用 S 级机器人共用的 `mahjong-s-big-hand-second-draw-payers` 引擎实例，在 250ms 预算内异步计算建议。提示只写进本人视图的 `hand.action_hint`，不发事件、不推进 `seq`。行动者、阶段、回合或鸣牌窗口变更后提示立即失效。超时、报错或校验不通过时省略提示。`Deps.HintDecider` 为 nil 时关闭此功能。
+- **打法提示**：真人可行动时，Actor 直接调用 S 级机器人共用的 `mahjong-s-dingque-joint-value-paired` 引擎实例，在 250ms 预算内异步计算建议。提示只写进本人视图的 `hand.action_hint`，不发事件、不推进 `seq`。行动者、阶段、回合或鸣牌窗口变更后提示立即失效。超时、报错或校验不通过时省略提示。`Deps.HintDecider` 为 nil 时关闭此功能。
 
 ## 四川规则与计分
 
@@ -50,7 +50,7 @@
 
 | 等级 | 机器人 | 决策引擎 |
 |---|---|---|
-| S | 鹅、团子、猫咪 | `mahjong-s-big-hand-second-draw-payers` |
+| S | 鹅、团子、猫咪 | `mahjong-s-dingque-joint-value-paired` |
 | A | 噜噜、犇犇、小猪 | 快胡型，普通弃牌使用带点炮风险校准的摸牌前瞻 |
 | B | 小灰、小黄、小鹅 | 做牌型，使用较高的 `fan`、`pure`、`pairs`、`triplet_follow` 权重 |
 

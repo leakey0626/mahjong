@@ -1,5 +1,5 @@
 // Package discardroutepreservation implements the
-// mahjong-s-big-hand-second-draw-payers policy for S-tier bots and action hints.
+// mahjong-s-dingque-joint-value-paired policy for S-tier bots and action hints.
 package discardroutepreservation
 
 import (
@@ -10,10 +10,11 @@ import (
 
 // searchOptions controls the refinements over the discard-finish search.
 type searchOptions struct {
-	expandBigHands         bool // Search additional big-hand routes with progress protection.
-	bigHandInitiative      bool
-	deepBigHandInitiative  bool
-	adjustSecondDrawPayers bool
+	expandBigHands           bool // Search additional big-hand routes with progress protection.
+	bigHandInitiative        bool
+	deepBigHandInitiative    bool
+	adjustSecondDrawPayers   bool
+	openingDingqueSettlement bool
 }
 
 // Engine evaluates legal actions using hand-shape routes and expected settlement
@@ -27,10 +28,11 @@ type Engine struct {
 // New constructs the production S-tier policy.
 func New() *Engine {
 	return newEngine(searchOptions{
-		expandBigHands:         true,
-		bigHandInitiative:      true,
-		deepBigHandInitiative:  true,
-		adjustSecondDrawPayers: true,
+		expandBigHands:           true,
+		bigHandInitiative:        true,
+		deepBigHandInitiative:    true,
+		adjustSecondDrawPayers:   true,
+		openingDingqueSettlement: true,
 	})
 }
 
@@ -68,6 +70,9 @@ func (e *Engine) Decide(ctx context.Context, observation bot.Observation) (bot.D
 	p := newPolicy(&position, policyEventsFrom(observation), &e.weights)
 	p.options = e.options
 	p.shapeSearch.ctx = ctx
+	if task == policyTaskDingque && e.options.openingDingqueSettlement {
+		return policyDecision(observation, task, actions, p.chooseSettlementDingque(ctx, actions, observation))
+	}
 	ordinary := bot.IsOrdinaryDiscardObservation(observation)
 	pongWindow := bot.IsPongPassObservation(observation) || bot.IsPostPongDiscardObservation(observation)
 	if ordinary || pongWindow {

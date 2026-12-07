@@ -106,3 +106,30 @@ func TestDecisionsOnDebuggerFixtures(t *testing.T) {
 		})
 	}
 }
+
+func TestDecideDingqueAfterExchangeOnDebuggerFixture(t *testing.T) {
+	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
+	own := append(tiles(wan, 2, 2, 8, 8), tiles(tiao, 2, 3, 5, 6, 8)...)
+	own = append(own, tiles(tong, 6, 7, 7, 9)...)
+	hand := &entity.Hand{
+		Phase:             constant.HandPhaseDingque,
+		DealerSeat:        2,
+		ActingSeat:        -1,
+		AfterKongSeat:     -1,
+		ExchangeDirection: constant.ExchangeOpposite,
+		Wall:              &entity.Wall{Tiles: make([]entity.Tile, 55)},
+		Players: map[int]*entity.HandPlayer{
+			0: {Tiles: make([]entity.Tile, 13)},
+			1: {Tiles: make([]entity.Tile, 13)},
+			2: {Tiles: make([]entity.Tile, 14)},
+			3: {Tiles: own, ExchangeTiles: tiles(tong, 1, 3, 8), ReceivedTiles: tiles(tong, 6, 7, 9)},
+		},
+	}
+
+	// The preceding S policy chose wan on this observation.
+	got, err := discardroutepreservation.New().Decide(context.Background(), bot.Observe(nil, hand, 3))
+	want := bot.Decision{Kind: bot.TaskKindDingque, Suit: tong}
+	if err != nil || got != want {
+		t.Fatalf("decision = %+v (%v), want %+v", got, err, want)
+	}
+}

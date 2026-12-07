@@ -77,8 +77,9 @@ type Observation struct {
 	CurrentClaimWindow *ObservedClaimWindow
 
 	// DiscardHistory includes public discards removed from the rivers by a claim.
-	DiscardHistory []entity.Discard
-	OwnSentTiles   []entity.Tile
+	DiscardHistory   []entity.Discard
+	OwnSentTiles     []entity.Tile
+	OwnReceivedTiles []entity.Tile
 }
 
 // Decision 是机器人给出的决策；Kind 决定适用的动作字段。

@@ -321,7 +321,7 @@
 - `revealed_tiles` 在本手结算后填充。点炮胡和抢杠胡的胡牌张追加在本人的亮牌末尾，自摸牌已经在手牌里。开始下一手掷骰时，旧手的结算仍可用，旧手的牌面从视图清除。
 - 牌墙摸尽后，最后一次弃牌只允许胡。无人胡时直接进入荒庄结算。
 - `my_tiles` / `my_drawn_tile` 只含本人手牌。
-- `hand.action_hint` 只出现在可行动真人的视图。`task` 为 1 定缺、2 出牌/自摸/杠、3 鸣牌、4 换三张，分别携带 `suit`、`tile` 与 `claim_kind`、`tiles`。鸣牌还带 `window_id`，`turn_seq` 为计算时的回合号。提示直接由 S 级机器人共用的 `mahjong-s-big-hand-second-draw-payers` 引擎在 250ms 预算内算出。行动者、阶段、回合或鸣牌窗口变化后，提示立即失效。超时、报错或非法时省略提示。提示不产生事件、不推进 `seq`，采纳仍按普通命令校验执行。
+- `hand.action_hint` 只出现在可行动真人的视图。`task` 为 1 定缺、2 出牌/自摸/杠、3 鸣牌、4 换三张，分别携带 `suit`、`tile` 与 `claim_kind`、`tiles`。鸣牌还带 `window_id`，`turn_seq` 为计算时的回合号。提示直接由 S 级机器人共用的 `mahjong-s-dingque-joint-value-paired` 引擎在 250ms 预算内算出。行动者、阶段、回合或鸣牌窗口变化后，提示立即失效。超时、报错或非法时省略提示。提示不产生事件、不推进 `seq`，采纳仍按普通命令校验执行。
 
 `prehand` 包含 `hand_id`、`stage`、`dealer_seat`、`rolling_seat`、`round`、`deadline`、`rolls` 和完成后才有的 `exchange_direction`。每条 `rolls` 记录包含 `seat_index`、`stage`、`round`、`dice`。当它的 `hand_id` 与 `hand.hand_id` 不同或当前没有 `hand` 时，表示新一手尚未发牌，上一手结算仍可查。第一手同分重掷轮次从 1 递增，换牌掷骰用轮次 0。
 

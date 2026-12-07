@@ -47,6 +47,7 @@ func Observe(table *entity.Table, hand *entity.Hand, seat int) Observation {
 		observation.OwnTiles = append([]entity.Tile{}, player.Tiles...)
 		if hand.Phase != constant.HandPhaseExchange && len(player.ReceivedTiles) == constant.ExchangeTileCount {
 			observation.OwnSentTiles = append([]entity.Tile(nil), player.ExchangeTiles...)
+			observation.OwnReceivedTiles = append([]entity.Tile(nil), player.ReceivedTiles...)
 		}
 		if player.LastDrawn != nil {
 			drawn := *player.LastDrawn

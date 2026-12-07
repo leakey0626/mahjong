@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"slices"
 	"testing"
 
 	"mahjong/src/constant"
@@ -171,7 +172,7 @@ func TestObserveDingqueIsDarkUntilComplete(t *testing.T) {
 	}
 }
 
-func TestObserveIncludesOwnSentTilesAndPublicDiscardHistory(t *testing.T) {
+func TestObserveIncludesOwnExchangeTilesAndPublicDiscardHistory(t *testing.T) {
 	hand := testObservationHand()
 	hand.ExchangeDirection = constant.ExchangeNext
 	first := tile(constant.SuitWan, 2)
@@ -179,6 +180,7 @@ func TestObserveIncludesOwnSentTilesAndPublicDiscardHistory(t *testing.T) {
 	hand.Players[0].ExchangeTiles = tilesOf(constant.SuitWan, 2, 2, 5)
 	hand.Players[0].ReceivedTiles = tilesOf(constant.SuitTiao, 1, 2, 3)
 	hand.Players[1].ExchangeTiles = tilesOf(constant.SuitTong, 7, 8, 9)
+	hand.Players[1].ReceivedTiles = tilesOf(constant.SuitWan, 2, 2, 5)
 	hand.Actions = []entity.Action{
 		{Kind: constant.ActionKindDingque, Seat: 1, Suit: constant.SuitWan},
 		{Kind: constant.ActionKindDiscard, Seat: 1, Tile: claimed, TurnSeq: 2},
@@ -188,18 +190,33 @@ func TestObserveIncludesOwnSentTilesAndPublicDiscardHistory(t *testing.T) {
 	if observation.ExchangeDirection.Recipient(0) != 1 || len(observation.OwnSentTiles) != 3 || observation.OwnSentTiles[0] != first {
 		t.Fatalf("sent exchange was not projected: %+v", observation.OwnSentTiles)
 	}
+	if !slices.Equal(observation.OwnReceivedTiles, hand.Players[0].ReceivedTiles) {
+		t.Fatalf("seat 0 received tiles = %v, want %v", observation.OwnReceivedTiles, hand.Players[0].ReceivedTiles)
+	}
+	if received := Observe(nil, hand, 1).OwnReceivedTiles; !slices.Equal(received, hand.Players[1].ReceivedTiles) {
+		t.Fatalf("seat 1 received tiles = %v, want %v", received, hand.Players[1].ReceivedTiles)
+	}
 	if len(observation.DiscardHistory) != 2 || observation.DiscardHistory[0].Tile != claimed || observation.DiscardHistory[0].TurnSeq != 2 ||
 		observation.DiscardHistory[1].Seat != 0 || observation.DiscardHistory[1].Tile != first {
 		t.Fatalf("unexpected history: %+v", observation.DiscardHistory)
 	}
 	hand.Actions[1].Tile = first
 	hand.Players[0].ExchangeTiles[0] = claimed
-	if observation.DiscardHistory[0].Tile != claimed || observation.OwnSentTiles[0] != first {
+	hand.Players[0].ReceivedTiles[0] = first
+	if observation.DiscardHistory[0].Tile != claimed || observation.OwnSentTiles[0] != first ||
+		observation.OwnReceivedTiles[0] != tile(constant.SuitTiao, 1) {
 		t.Fatal("discard and exchange snapshots must be independent of the hand")
 	}
 	hand.Phase = constant.HandPhaseExchange
-	if sent := Observe(nil, hand, 0).OwnSentTiles; len(sent) > 0 {
-		t.Fatalf("uncompleted exchange projected sent tiles: %v", sent)
+	pending := Observe(nil, hand, 0)
+	if len(pending.OwnSentTiles) > 0 || len(pending.OwnReceivedTiles) > 0 {
+		t.Fatalf("pending exchange projected sent or received tiles: %v, %v", pending.OwnSentTiles, pending.OwnReceivedTiles)
+	}
+	hand.Phase = constant.HandPhaseDingque
+	hand.Players[0].ReceivedTiles = hand.Players[0].ReceivedTiles[:2]
+	incomplete := Observe(nil, hand, 0)
+	if len(incomplete.OwnSentTiles) > 0 || len(incomplete.OwnReceivedTiles) > 0 {
+		t.Fatalf("incomplete exchange projected sent or received tiles: %v, %v", incomplete.OwnSentTiles, incomplete.OwnReceivedTiles)
 	}
 }
 
