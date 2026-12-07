@@ -13,6 +13,7 @@ type systemBotDecider struct {
 	sTier        bot.Decider
 	balanced     *bot.Engine
 	handBuilding *bot.Engine
+	basic        *bot.Engine
 }
 
 func newSystemBotDecider(profiles *botprofile.Store, sTier bot.Decider, balanced *bot.Engine) *systemBotDecider {
@@ -27,7 +28,28 @@ func newSystemBotDecider(profiles *botprofile.Store, sTier bot.Decider, balanced
 		sTier:        sTier,
 		balanced:     balanced,
 		handBuilding: bot.NewBalancedEngine(handBuilding),
+		basic:        newBasicBotEngine(),
 	}
+}
+
+func newBasicBotEngine() *bot.Engine {
+	config := bot.DefaultConfig()
+	config.Fan = 0.75
+	config.Pure = 1.40
+	config.Pairs = 0.45
+	config.TripletOpen = 0.55
+	config.TripletFollow = 0.65
+	config.Fan3Wait = 0.80
+	config.OpeningRoutes = 0.45
+	config.ExchangeRoute = 0.07
+	config.RouteLookahead = 0
+	config.RouteActions = 0.25
+	config.SelfDrawMaxMultiplier = 0
+	config.Defense = 0.16
+	config.EVRisk = 0.68
+
+	// Use the calibrated adaptive search for ordinary discards.
+	return bot.NewCalibratedDiscardSearchEngine(config, bot.DefaultDiscardDefenseCalibration)
 }
 
 func (d *systemBotDecider) Decide(ctx context.Context, observation bot.Observation) (bot.Decision, error) {
@@ -36,8 +58,10 @@ func (d *systemBotDecider) Decide(ctx context.Context, observation bot.Observati
 		switch profile.Tier {
 		case constant.BotTierS:
 			return d.sTier.Decide(ctx, observation)
-		case constant.BotTierB:
+		case constant.BotTierA:
 			return d.handBuilding.Decide(ctx, observation)
+		case constant.BotTierB:
+			return d.basic.Decide(ctx, observation)
 		}
 	}
 	return d.balanced.Decide(ctx, observation)

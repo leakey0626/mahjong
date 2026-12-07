@@ -1,14 +1,19 @@
 package discardroutepreservation
 
-// defaultWeights mirrors the debugger’s arena-v7-route-preservation configuration.
+const (
+	baselinePairsWeight         = 0.75
+	baselineTripletFollowWeight = 1.15
+)
+
+// defaultWeights builds on arena-v7-route-preservation with a stronger hand-building preference.
 func defaultWeights() weightSet {
 	return weightSet{
 		weightDistance:              1.13,
 		weightAcceptance:            0.51,
 		weightWaits:                 0.61,
 		weightLookahead:             0.36,
-		weightFan:                   1.05,
-		weightPure:                  2.1,
+		weightFan:                   1.25,
+		weightPure:                  2.55,
 		weightDefense:               0.26,
 		weightPongValue:             -0.19,
 		weightKongValue:             0.6,
@@ -17,12 +22,12 @@ func defaultWeights() weightSet {
 		weightExpected:              1.0,
 		weightEndgame:               1.02,
 		weightProjectWait:           0.33,
-		weightPairs:                 0.75,
+		weightPairs:                 0.95,
 		weightWinEV:                 1.25,
 		weightExchangeGift:          1.0,
 		weightExchangeRoute:         0.11,
 		weightTripletOpen:           1.02,
-		weightTripletFollow:         1.15,
+		weightTripletFollow:         1.95,
 		weightEVOwn:                 1,
 		weightEVClaims:              1,
 		weightEVAdvance:             1,

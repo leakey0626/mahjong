@@ -1,5 +1,5 @@
-// Package discardroutepreservation implements the discard-route-preservation
-// model (arena-v7-route-preservation) from mahjong-bot-debugger.
+// Package discardroutepreservation implements the server's variant of the
+// discard-route-preservation model (arena-v7-route-preservation).
 package discardroutepreservation
 
 import (
@@ -15,7 +15,7 @@ type Engine struct {
 	defense bot.DefenseCalibration
 }
 
-// New constructs the debugger's discard-route-preservation model.
+// New constructs the server's discard-route-preservation model.
 func New() *Engine {
 	arenaWarmup()
 	return &Engine{

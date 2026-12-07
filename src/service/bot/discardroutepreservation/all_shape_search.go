@@ -110,7 +110,18 @@ func (s *allShapeSearch) forecasts(p *policy, hand *handState) [shapeCount]float
 	return values
 }
 
-func shapeRankingBonus(values [shapeCount]float64, distance int, protectReady bool) float64 {
+func (p *policy) shapeRankingBonus(values [shapeCount]float64, distance int, protectReady bool) float64 {
+	// The forecast already includes the real payout. Apply the preferences
+	// only to the ranking bonus, using the original weights as neutral values.
+	pairsScale := p.weights[weightPairs] / baselinePairsWeight
+	values[shapeSevenPairs] *= pairsScale
+	values[shapeDragonPairs] *= pairsScale
+	values[shapePureSevenPairs] *= pairsScale
+	values[shapePureDragonPairs] *= pairsScale
+	tripletScale := p.weights[weightTripletFollow] / baselineTripletFollowWeight
+	values[shapeTriplets] *= tripletScale
+	values[shapePureTriplets] *= tripletScale
+
 	var best, total float64
 	for _, value := range values {
 		best = max(best, value)

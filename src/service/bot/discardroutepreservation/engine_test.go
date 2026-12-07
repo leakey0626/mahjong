@@ -18,9 +18,9 @@ func tiles(suit constant.Suit, ranks ...constant.Rank) []entity.Tile {
 	return hand
 }
 
-// Expected decisions are from the debugger's default candidate with its fitted
-// defense calibration.
-func TestDefaultDecisionsMatchDebugger(t *testing.T) {
+// Keep these representative decisions from the debugger's original model as
+// regression fixtures for the server's tuned model.
+func TestDecisionsOnDebuggerFixtures(t *testing.T) {
 	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
 	drawn := entity.Tile{Suit: tiao, Rank: 9}
 	offer := entity.Tile{Suit: wan, Rank: 8}

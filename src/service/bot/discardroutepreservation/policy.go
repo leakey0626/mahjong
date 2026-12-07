@@ -1193,7 +1193,7 @@ func (p *policy) evaluate(hand *handState, protectReady bool) policyValue {
 		score += p.weights[weightFan] * (0.57*zeroMelds + 0.23*quadPairs)
 	}
 	values := p.shapeSearch.forecasts(p, hand)
-	shapeBonus := shapeRankingBonus(values, distance, protectReady)
+	shapeBonus := p.shapeRankingBonus(values, distance, protectReady)
 	tripletValue := max(values[shapeTriplets], values[shapePureTriplets])
 	score += shapeBonus
 	score -= p.weights[weightVoid] * 0.85 * float64(p.voidTiles(hand))

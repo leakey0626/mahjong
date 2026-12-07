@@ -50,7 +50,7 @@ func TestSystemBotDeciderClaimStyle(t *testing.T) {
 	}{
 		{ownTiles, entity.Tile{Suit: constant.SuitWan, Rank: 5}, pass, pass},
 		{pureTripletsHand, entity.Tile{Suit: constant.SuitWan, Rank: 3}, pong, pong},
-		{mixedHand, entity.Tile{Suit: constant.SuitWan, Rank: 4}, pong, pass},
+		{mixedHand, entity.Tile{Suit: constant.SuitWan, Rank: 4}, pass, pong},
 	}
 	for _, test := range []struct {
 		name  string
@@ -111,7 +111,7 @@ func TestHandBuildingDeciderValuesGoldenHook(t *testing.T) {
 	sevenWan := entity.Tile{Suit: constant.SuitWan, Rank: 7}
 	eightWan := entity.Tile{Suit: constant.SuitWan, Rank: 8}
 	observation := bot.Observation{
-		UserId:         botprofile.BotUserId(botprofile.BotIDLittleGray),
+		UserId:         botprofile.BotUserId(botprofile.BotIDLulu),
 		Phase:          constant.HandPhaseClaiming,
 		WallRemaining:  39,
 		TurnSeq:        30,
@@ -145,5 +145,93 @@ func TestHandBuildingDeciderValuesGoldenHook(t *testing.T) {
 	decision, err = decider.Decide(context.Background(), observation)
 	if err != nil || decision.ClaimKind != constant.ClaimKindPong {
 		t.Fatalf("claim with two exposed melds and a concealed kong = %+v, %v, want pong", decision, err)
+	}
+}
+
+func TestBasicBotConfigReducesRouteAndDefenseWeights(t *testing.T) {
+	balanced := bot.DefaultConfig()
+	basic := newBasicBotEngine().Config()
+	if err := basic.Validate(); err != nil {
+		t.Fatalf("B-tier config is invalid: %v", err)
+	}
+	for _, weight := range []struct {
+		name     string
+		basic    float64
+		balanced float64
+	}{
+		{"fan", basic.Fan, balanced.Fan},
+		{"fan_3_wait", basic.Fan3Wait, balanced.Fan3Wait},
+		{"pure", basic.Pure, balanced.Pure},
+		{"pairs", basic.Pairs, balanced.Pairs},
+		{"triplet_open", basic.TripletOpen, balanced.TripletOpen},
+		{"triplet_follow", basic.TripletFollow, balanced.TripletFollow},
+		{"opening_routes", basic.OpeningRoutes, balanced.OpeningRoutes},
+		{"exchange_route", basic.ExchangeRoute, balanced.ExchangeRoute},
+		{"route_lookahead", basic.RouteLookahead, balanced.RouteLookahead},
+		{"route_actions", basic.RouteActions, balanced.RouteActions},
+		{"defense", basic.Defense, balanced.Defense},
+		{"ev_risk", basic.EVRisk, balanced.EVRisk},
+	} {
+		if weight.basic >= weight.balanced {
+			t.Errorf("B-tier %s = %g, want less than balanced %g", weight.name, weight.basic, weight.balanced)
+		}
+	}
+	if basic.SelfDrawMaxMultiplier != 0 {
+		t.Errorf("B-tier self_draw_max_multiplier = %g, want 0", basic.SelfDrawMaxMultiplier)
+	}
+}
+
+func TestSystemBotDeciderBasicClaimDiffersFromBalancedFallback(t *testing.T) {
+	decider := newSystemBotDecider(botprofile.New(), bot.NewStub(), bot.NewBalancedEngine(bot.DefaultConfig()))
+	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
+	tiles := func(suit constant.Suit, ranks ...constant.Rank) []entity.Tile {
+		result := make([]entity.Tile, 0, len(ranks))
+		for _, rank := range ranks {
+			result = append(result, entity.Tile{Suit: suit, Rank: rank})
+		}
+		return result
+	}
+	offer := entity.Tile{Suit: wan, Rank: 3}
+	observation := bot.Observation{
+		Seat:              1,
+		Phase:             constant.HandPhaseClaiming,
+		TurnSeq:           14,
+		WallRemaining:     42,
+		ExchangeDirection: constant.ExchangeNext,
+		OwnTiles:          append(tiles(wan, 1, 3, 3, 6, 9), tiles(tong, 1, 2, 2, 3, 3, 4, 5, 6)...),
+		OwnSentTiles:      tiles(tiao, 6, 6, 8),
+		OwnDingqueSuit:    tiao,
+		OwnHasDingque:     true,
+		SeatDingqueSuit:   [4]constant.Suit{wan, tiao, wan, tong},
+		SeatHasDingque:    [4]bool{true, true, true, true},
+		TileCounts:        [4]int{13, 13, 13, 13},
+		Discards: [4][]entity.Tile{
+			tiles(wan, 2, 4, 7, 3),
+			{{Suit: tiao, Rank: 8}, {Suit: tong, Rank: 4}, {Suit: wan, Rank: 5}},
+			tiles(wan, 6, 7, 9),
+			{{Suit: tong, Rank: 7}, {Suit: wan, Rank: 6}, {Suit: wan, Rank: 9}, {Suit: tong, Rank: 6}},
+		},
+		CurrentClaimWindow: &bot.ObservedClaimWindow{
+			FromSeat: 0, Tile: offer, TurnSeq: 14,
+			MyOptions: []entity.ClaimOption{{Kind: constant.ClaimKindPong, Tile: offer}},
+		},
+	}
+	for _, test := range []struct {
+		name   string
+		userID int64
+		want   constant.ClaimKind
+	}{
+		{"小鹅", botprofile.BotUserId(botprofile.BotIDLittleGoose), constant.ClaimKindPong},
+		{"小灰", botprofile.BotUserId(botprofile.BotIDLittleGray), constant.ClaimKindPong},
+		{"小黄", botprofile.BotUserId(botprofile.BotIDLittleYellow), constant.ClaimKindPong},
+		{"balanced fallback", 2, constant.ClaimKindPass},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observation.UserId = test.userID
+			got, err := decider.Decide(context.Background(), observation)
+			if err != nil || got.Kind != bot.TaskKindClaim || got.ClaimKind != test.want {
+				t.Fatalf("decision = %+v, %v; want %v", got, err, test.want)
+			}
+		})
 	}
 }
