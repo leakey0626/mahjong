@@ -22,6 +22,8 @@ func newSystemBotDecider(profiles *botprofile.Store, sTier bot.Decider, balanced
 	handBuilding.Pure = 2.60
 	handBuilding.Pairs = 1.10
 	handBuilding.TripletFollow = 1.65
+	handBuilding.Defense = 0.04
+	handBuilding.EVRisk = 0.16
 
 	return &systemBotDecider{
 		profiles:     profiles,
