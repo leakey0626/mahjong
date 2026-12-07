@@ -132,7 +132,7 @@ func (p *policy) exchange(actions []policyAction) int {
 		}
 	}
 	p.randomState |= 1
-	var samples [48][3]int
+	var samples [2048][3]int
 	for index := range samples {
 		samples[index] = p.opponentExchange()
 	}

@@ -107,6 +107,55 @@ func TestDecisionsOnDebuggerFixtures(t *testing.T) {
 	}
 }
 
+func TestOrdinaryDiscardDoesNotAssumeUnreadyAllSimples(t *testing.T) {
+	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
+	drawn := entity.Tile{Suit: tong, Rank: 2}
+	// Ordered discards by seat, including the fourth tiao claimed for hu.
+	discardsBySeat := [4][]entity.Tile{
+		{
+			{Suit: tiao, Rank: 2}, {Suit: tiao, Rank: 3}, {Suit: tiao, Rank: 6}, {Suit: wan, Rank: 1},
+			{Suit: tiao, Rank: 1}, {Suit: tiao, Rank: 2}, {Suit: tong, Rank: 1},
+		},
+		{
+			{Suit: tong, Rank: 4}, {Suit: tong, Rank: 4}, {Suit: tong, Rank: 9}, {Suit: wan, Rank: 9},
+			{Suit: tiao, Rank: 9}, {Suit: tong, Rank: 1}, {Suit: tiao, Rank: 2},
+		},
+		{
+			{Suit: tiao, Rank: 1}, {Suit: tiao, Rank: 5}, {Suit: tiao, Rank: 9}, {Suit: tiao, Rank: 8},
+			{Suit: tiao, Rank: 9}, {Suit: tiao, Rank: 4}, {Suit: wan, Rank: 9},
+		},
+		{
+			{Suit: wan, Rank: 1}, {Suit: tiao, Rank: 9}, {Suit: tiao, Rank: 3}, {Suit: wan, Rank: 6},
+			{Suit: tiao, Rank: 8},
+		},
+	}
+	var history []entity.Discard
+	for round := range discardsBySeat[0] {
+		for seat, discards := range discardsBySeat {
+			if round < len(discards) {
+				history = append(history, entity.Discard{Seat: seat, Tile: discards[round], TurnSeq: int64(len(history) + 1)})
+			}
+		}
+	}
+	observation := bot.Observation{
+		Phase: constant.HandPhasePlaying, WallRemaining: 29, TurnSeq: int64(len(history) + 1),
+		OwnTiles: append(tiles(wan, 3, 4, 5, 6, 7, 8, 8, 9), tiles(tong, 2, 5, 7, 7, 8, 9)...),
+		OwnDrawn: &drawn, OwnHasDingque: true, OwnDingqueSuit: tiao,
+		SeatHasDingque:  [4]bool{true, true, true, true},
+		SeatDingqueSuit: [4]constant.Suit{tiao, tong, tiao, wan},
+		TileCounts:      [4]int{14, 13, 13, 13},
+		Won:             [4]bool{3: true},
+		DiscardHistory:  history,
+		Wins:            []entity.Win{{Seat: 3, FromSeat: 2, Tile: discardsBySeat[2][5]}},
+	}
+
+	got, err := discardroutepreservation.New().Decide(context.Background(), observation)
+	want := bot.Decision{Kind: bot.TaskKindTurn, Tile: drawn}
+	if err != nil || got != want {
+		t.Fatalf("decision = %+v (%v), want %+v", got, err, want)
+	}
+}
+
 func TestDecideDingqueAfterExchangeOnDebuggerFixture(t *testing.T) {
 	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
 	own := append(tiles(wan, 2, 2, 8, 8), tiles(tiao, 2, 3, 5, 6, 8)...)

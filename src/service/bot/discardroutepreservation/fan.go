@@ -57,6 +57,9 @@ func arenaBaseFan(concealed, meldTiles arenaCounts, openMelds, exposedMelds int)
 		}
 	}
 
+	// An unready shape has no winning tile to check for all simples.
+	// Count every meld as three tiles here, including kongs.
+	allSimple = allSimple && concealedTiles+3*openMelds == 14
 	goldenHook := exposedMelds == 4 && concealedTiles == 2
 	return shapeFan + arenaIntOf(openMelds == 0) + arenaIntOf(allSimple) + arenaIntOf(goldenHook)
 }
