@@ -50,7 +50,7 @@ func TestSystemBotDeciderClaimStyle(t *testing.T) {
 	}{
 		{ownTiles, entity.Tile{Suit: constant.SuitWan, Rank: 5}, pass, pass},
 		{pureTripletsHand, entity.Tile{Suit: constant.SuitWan, Rank: 3}, pong, pong},
-		{mixedHand, entity.Tile{Suit: constant.SuitWan, Rank: 4}, pass, pong},
+		{mixedHand, entity.Tile{Suit: constant.SuitWan, Rank: 4}, pong, pass},
 	}
 	for _, test := range []struct {
 		name  string
@@ -111,7 +111,7 @@ func TestHandBuildingDeciderValuesGoldenHook(t *testing.T) {
 	sevenWan := entity.Tile{Suit: constant.SuitWan, Rank: 7}
 	eightWan := entity.Tile{Suit: constant.SuitWan, Rank: 8}
 	observation := bot.Observation{
-		UserId:         botprofile.BotUserId(botprofile.BotIDLulu),
+		UserId:         botprofile.BotUserId(botprofile.BotIDLittleGoose),
 		Phase:          constant.HandPhaseClaiming,
 		WallRemaining:  39,
 		TurnSeq:        30,
@@ -152,7 +152,7 @@ func TestBasicBotConfigReducesRouteAndDefenseWeights(t *testing.T) {
 	balanced := bot.DefaultConfig()
 	basic := newBasicBotEngine().Config()
 	if err := basic.Validate(); err != nil {
-		t.Fatalf("B-tier config is invalid: %v", err)
+		t.Fatalf("A-tier config is invalid: %v", err)
 	}
 	for _, weight := range []struct {
 		name     string
@@ -173,11 +173,11 @@ func TestBasicBotConfigReducesRouteAndDefenseWeights(t *testing.T) {
 		{"ev_risk", basic.EVRisk, balanced.EVRisk},
 	} {
 		if weight.basic >= weight.balanced {
-			t.Errorf("B-tier %s = %g, want less than balanced %g", weight.name, weight.basic, weight.balanced)
+			t.Errorf("A-tier %s = %g, want less than balanced %g", weight.name, weight.basic, weight.balanced)
 		}
 	}
 	if basic.SelfDrawMaxMultiplier != 0 {
-		t.Errorf("B-tier self_draw_max_multiplier = %g, want 0", basic.SelfDrawMaxMultiplier)
+		t.Errorf("A-tier self_draw_max_multiplier = %g, want 0", basic.SelfDrawMaxMultiplier)
 	}
 }
 
@@ -221,9 +221,9 @@ func TestSystemBotDeciderBasicClaimDiffersFromBalancedFallback(t *testing.T) {
 		userID int64
 		want   constant.ClaimKind
 	}{
-		{"小鹅", botprofile.BotUserId(botprofile.BotIDLittleGoose), constant.ClaimKindPong},
-		{"小灰", botprofile.BotUserId(botprofile.BotIDLittleGray), constant.ClaimKindPong},
-		{"小黄", botprofile.BotUserId(botprofile.BotIDLittleYellow), constant.ClaimKindPong},
+		{"噜噜", botprofile.BotUserId(botprofile.BotIDLulu), constant.ClaimKindPong},
+		{"小猪", botprofile.BotUserId(botprofile.BotIDPig), constant.ClaimKindPong},
+		{"犇犇", botprofile.BotUserId(botprofile.BotIDBenben), constant.ClaimKindPong},
 		{"balanced fallback", 2, constant.ClaimKindPass},
 	} {
 		t.Run(test.name, func(t *testing.T) {

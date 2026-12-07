@@ -59,9 +59,9 @@ func (d *systemBotDecider) Decide(ctx context.Context, observation bot.Observati
 		case constant.BotTierS:
 			return d.sTier.Decide(ctx, observation)
 		case constant.BotTierA:
-			return d.handBuilding.Decide(ctx, observation)
-		case constant.BotTierB:
 			return d.basic.Decide(ctx, observation)
+		case constant.BotTierB:
+			return d.handBuilding.Decide(ctx, observation)
 		}
 	}
 	return d.balanced.Decide(ctx, observation)
