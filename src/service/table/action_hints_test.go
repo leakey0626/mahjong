@@ -422,7 +422,7 @@ func TestActionHintRejectsDecisionAfterBudget(t *testing.T) {
 		if !errors.Is(event.err, context.DeadlineExceeded) {
 			t.Fatalf("late decision error = %v, want deadline exceeded", event.err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(actionHintBudget + 2*time.Second):
 		t.Fatal("hint worker did not return")
 	}
 }
