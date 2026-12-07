@@ -11,6 +11,7 @@ import (
 type policy struct {
 	position         *policyPosition
 	weights          *weightSet
+	options          searchOptions
 	hand             handState
 	available        arenaCounts
 	drawBias         [27]float64
@@ -1195,6 +1196,11 @@ func (p *policy) evaluate(hand *handState, protectReady bool) policyValue {
 	values := p.shapeSearch.forecasts(p, hand)
 	shapeBonus := p.shapeRankingBonus(values, distance, protectReady)
 	tripletValue := max(values[shapeTriplets], values[shapePureTriplets])
+	bigHandValue := 0.0
+	if p.options.expandBigHands {
+		bigHandValue = max(values[shapeFlush], values[shapeSevenPairs], values[shapeDragonPairs],
+			values[shapePureSevenPairs], values[shapePureDragonPairs])
+	}
 	score += shapeBonus
 	score -= p.weights[weightVoid] * 0.85 * float64(p.voidTiles(hand))
 	if p.position.wall < 15 && p.weights[weightEndgame] > 0 {
@@ -1224,7 +1230,7 @@ func (p *policy) evaluate(hand *handState, protectReady bool) policyValue {
 		score = score*(1-pressure) + settlement*pressure
 	}
 	return policyValue{score: score, distance: distance, copies: info.copies, discard: -1,
-		shapeBonus: shapeBonus, tripletValue: tripletValue}
+		shapeBonus: shapeBonus, tripletValue: tripletValue, bigHandValue: bigHandValue}
 }
 
 func (p *policy) discard(hand *handState, tile int, protectReady, pongContinuation bool) policyValue {

@@ -139,6 +139,7 @@ type policyValue struct {
 	discard      int
 	shapeBonus   float64
 	tripletValue float64
+	bigHandValue float64
 }
 
 type policyNetPlan struct {

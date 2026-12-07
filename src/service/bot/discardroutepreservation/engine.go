@@ -1,5 +1,5 @@
-// Package discardroutepreservation implements the server's variant of the
-// discard-route-preservation model (arena-v7-route-preservation).
+// Package discardroutepreservation implements the
+// mahjong-s-big-hand-second-draw-payers policy for S-tier bots and action hints.
 package discardroutepreservation
 
 import (
@@ -8,19 +8,38 @@ import (
 	"mahjong/src/service/bot"
 )
 
+// searchOptions controls the refinements over the discard-finish search.
+type searchOptions struct {
+	expandBigHands         bool // Search additional big-hand routes with progress protection.
+	bigHandInitiative      bool
+	deepBigHandInitiative  bool
+	adjustSecondDrawPayers bool
+}
+
 // Engine evaluates legal actions using hand-shape routes and expected settlement
 // points. One instance can be shared by all rooms and hint requests.
 type Engine struct {
 	weights weightSet
 	defense bot.DefenseCalibration
+	options searchOptions
 }
 
-// New constructs the server's discard-route-preservation model.
+// New constructs the production S-tier policy.
 func New() *Engine {
+	return newEngine(searchOptions{
+		expandBigHands:         true,
+		bigHandInitiative:      true,
+		deepBigHandInitiative:  true,
+		adjustSecondDrawPayers: true,
+	})
+}
+
+func newEngine(options searchOptions) *Engine {
 	arenaWarmup()
 	return &Engine{
 		weights: defaultWeights(),
 		defense: bot.DefaultDiscardDefenseCalibration,
+		options: options,
 	}
 }
 
@@ -47,6 +66,7 @@ func (e *Engine) Decide(ctx context.Context, observation bot.Observation) (bot.D
 		return bot.Decision{}, err
 	}
 	p := newPolicy(&position, policyEventsFrom(observation), &e.weights)
+	p.options = e.options
 	p.shapeSearch.ctx = ctx
 	ordinary := bot.IsOrdinaryDiscardObservation(observation)
 	pongWindow := bot.IsPongPassObservation(observation) || bot.IsPostPongDiscardObservation(observation)

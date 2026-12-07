@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"mahjong/src/constant"
 	"mahjong/src/domain/entity"
+	"mahjong/src/domain/rule"
 	"mahjong/src/domain/value"
 	"mahjong/src/service/bot"
 	"mahjong/src/service/bot/discardroutepreservation"
@@ -235,7 +237,7 @@ func TestActionHintCoversExchangeDingqueAndTurn(t *testing.T) {
 	expectNoActionHint(t, actor, 100)
 }
 
-func TestActionHintUsesDiscardRoutePreservation(t *testing.T) {
+func TestActionHintUsesSModelForDingque(t *testing.T) {
 	wall := claimRiggedWall(t, claimHands(t,
 		claimPongDealerHand,
 		"4779w13447t1688o",
@@ -253,7 +255,83 @@ func TestActionHintUsesDiscardRoutePreservation(t *testing.T) {
 
 	view := waitActionHint(t, actor, 101, hintMatchTask(constant.HintTaskDingque))
 	if got := view.Hand.ActionHint.Suit; got != constant.SuitTong {
-		t.Fatalf("dingque hint = %v, want %v for discard-route-preservation", got, constant.SuitTong)
+		t.Fatalf("dingque hint = %v, want %v", got, constant.SuitTong)
+	}
+}
+
+func TestActionHintUsesSecondDrawPayerForecast(t *testing.T) {
+	env := newTestEnv(t)
+	env.deps.Rules = rule.NewSichuan()
+	env.deps.HintDecider = discardroutepreservation.New()
+	actor, _ := env.newActor(100, 0)
+	now := actor.deps.Now()
+	for _, userID := range []int64{101, 102, 103} {
+		requireNoError(t, actor.handleJoinSeat(context.Background(), userID, nil, now))
+	}
+
+	// This replay's previous S strategy discarded 5条. The second-draw payer
+	// forecast changes the decision to 6条 on the same visible state.
+	ownTiles := claimSpecTiles(t, "222568899t11888o")
+	drawn := claimTile(constant.SuitTiao, 6)
+	meldTiles := claimSpecTiles(t, "555o")
+	current := &entity.Hand{
+		Id: "payer-replay", Phase: constant.HandPhasePlaying, TurnSeq: 8,
+		Deadline: now + 60, ExchangeDirection: constant.ExchangePrevious, AfterKongSeat: -1,
+		Players: map[int]*entity.HandPlayer{
+			0: {
+				UserId: 100, Tiles: ownTiles, LastDrawn: &drawn, DingqueSuit: constant.SuitWan, HasDingque: true,
+				ExchangeTiles: claimSpecTiles(t, "368w"), ReceivedTiles: claimSpecTiles(t, "288t"),
+			},
+			1: {UserId: 101, DingqueSuit: constant.SuitTiao, HasDingque: true},
+			2: {UserId: 102, DingqueSuit: constant.SuitTong, HasDingque: true},
+			3: {
+				UserId: 103, DingqueSuit: constant.SuitTiao, HasDingque: true,
+				Melds: []entity.Meld{{Kind: constant.MeldKindPong, Tiles: meldTiles, FromSeat: 1}},
+			},
+		},
+	}
+	discarded := []entity.Tile{
+		claimTile(constant.SuitTong, 6), claimTile(constant.SuitTong, 6), claimTile(constant.SuitTong, 9),
+		claimTile(constant.SuitTiao, 1), claimTile(constant.SuitWan, 5), claimTile(constant.SuitTong, 5),
+		claimTile(constant.SuitTiao, 4),
+	}
+	for i, seat := range []int{0, 1, 2, 3, 0, 1, 3} {
+		tile := discarded[i]
+		current.Actions = append(current.Actions, entity.Action{
+			Kind: constant.ActionKindDiscard, Seat: seat, Tile: tile, TurnSeq: int64(i + 1),
+		})
+		if i != 5 { // Seat 3 claimed this discard for its meld.
+			current.Discards[seat] = append(current.Discards[seat], tile)
+		}
+	}
+	current.LastDiscard = &entity.Discard{Seat: 3, Tile: discarded[6], TurnSeq: 7}
+	unseen := entity.NewWall().Tiles
+	visible := [][]entity.Tile{ownTiles, meldTiles}
+	visible = append(visible, current.Discards[:]...)
+	for _, tiles := range visible {
+		for _, tile := range tiles {
+			i := slices.Index(unseen, tile)
+			if i < 0 {
+				t.Fatalf("replay uses more than four copies of %v", tile)
+			}
+			unseen = slices.Delete(unseen, i, i+1)
+		}
+	}
+	current.Players[1].Tiles = unseen[:13]
+	current.Players[2].Tiles = unseen[13:26]
+	current.Players[3].Tiles = unseen[26:36]
+	current.Wall = &entity.Wall{Tiles: unseen[36:]}
+	actor.table.Status = constant.TableStatusRunning
+	actor.table.Hand = current
+	startActor(t, actor)
+
+	// A hint only reaches the view when the engine completes inside the Actor's budget.
+	hint := waitActionHint(t, actor, 100, hintMatchTask(constant.HintTaskTurn)).Hand.ActionHint
+	if hint.Tile == nil || hint.ClaimKind != 0 || hint.TurnSeq != 8 {
+		t.Fatalf("turn hint = %+v, want a discard on turn 8", hint)
+	}
+	if got := *hint.Tile; !got.Equal(drawn) {
+		t.Fatalf("discard hint = %v, want %v", got, drawn)
 	}
 }
 

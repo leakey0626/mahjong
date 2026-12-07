@@ -11,6 +11,7 @@ const (
 	discardSearchDeepDraws  = 3
 	discardSearchDeepGap    = 0.35
 	discardSearchReplaceGap = 0.20
+	discardFinishExtraRoots = 2
 	tripletRootMaxDraws     = 3
 	tripletRootMinOfferRate = 0.01
 	tripletRootProgressEdge = 0.02
@@ -25,13 +26,15 @@ type discardSearch struct {
 }
 
 type discardSearchRoot struct {
-	index           int
-	hand            handState
-	value           float64
-	branches        [27]discardSearchBranch
-	survival        float64
-	ordinaryValue   float64
-	settlementValue float64
+	index                 int
+	hand                  handState
+	value                 float64
+	branches              [27]discardSearchBranch
+	survival              float64
+	ordinaryValue         float64
+	settlementValue       float64
+	branchSettlementValue float64
+	settlementDraws       [27]float64
 }
 
 type discardSearchReply struct {
@@ -75,53 +78,132 @@ func (p *policy) searchDiscard(ctx context.Context, actions []policyAction) int 
 	if extra := settlementTripletRoot(ordinary[:len(actions)], indices); extra >= 0 {
 		indices = append(indices, extra)
 	}
+	var roots [discardSearchRoots + 3 + discardFinishExtraRoots]discardSearchRoot
 	if len(indices) < 2 {
-		return p.searchTripletEvents(ctx, actions, incumbent)
+		triplet := p.searchTripletEvents(ctx, actions, incumbent)
+		if triplet == incumbent || ctx.Err() != nil {
+			return triplet
+		}
+		return search.finishDiscard(ctx, actions, roots[:0], search.settlementClock(), triplet, incumbent)
 	}
-	var roots [discardSearchRoots + 2]discardSearchRoot
 	firstWall := p.position.wall - search.circuit
 	settlement := search.settlementClock()
 	for slot, index := range indices {
-		if ctx.Err() != nil {
-			return incumbent
-		}
-		tile := actions[index].a
 		root := &roots[slot]
-		root.index, root.hand = index, p.hand
-		root.hand.change(tile, -1)
-		danger := search.danger(tile)
-		route := search.discardRouteSettlement(&root.hand, settlement)
-		if ctx.Err() != nil {
+		root.index = index
+		if !search.priceDiscardRoot(ctx, root, actions[index].a, ordinary[index].shapeBonus, settlement) {
 			return incumbent
 		}
-		value, additional := 0.0, 0.0
-		for draw := 0; draw < 27; draw++ {
-			chance := search.drawMass[draw] / search.mass
-			if chance > 0 {
-				branch := search.afterDraw(&root.hand, draw, firstWall, -1)
-				root.branches[draw] = branch
-				value += chance * branch.value
-				if branch.count > 0 {
-					additional += chance * max(0, route.draw[draw]-branch.value)
-				}
+	}
+	ordinaryChoice := incumbent
+	if ordinaryRoots > 1 {
+		ordinaryChoice = search.chooseDiscard(ctx, roots[:ordinaryRoots], firstWall)
+	}
+	tripletChoice := p.searchTripletEvents(ctx, actions, ordinaryChoice)
+	if ctx.Err() != nil {
+		return tripletChoice
+	}
+	settlementChoice := chooseSettlementDiscard(roots[:len(indices)], tripletChoice)
+	legacyChoice := search.preserveDiscardRoute(actions, ordinary[:len(actions)], settlementChoice)
+	if tripletChoice != ordinaryChoice || legacyChoice != settlementChoice {
+		legacyChoice = search.finishDiscard(ctx, actions, roots[:len(indices)], settlement, legacyChoice,
+			ordinaryChoice, tripletChoice, settlementChoice)
+	}
+	if p.options.expandBigHands {
+		protected := search.chooseProgressProtectedBigHand(ctx, actions, ordinary[:len(actions)], indices, roots[:len(indices)], settlement, legacyChoice)
+		if p.options.bigHandInitiative {
+			return search.chooseBigHandInitiative(ctx, actions, ordinary[:len(actions)], indices, roots[:len(indices)], settlement, protected)
+		}
+		return protected
+	}
+	return legacyChoice
+}
+
+func (search *discardSearch) priceDiscardRoot(ctx context.Context, root *discardSearchRoot, tile int,
+	shapeBonus float64, settlement discardSettlementClock) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	p := search.policy
+	firstWall := p.position.wall - search.circuit
+	root.hand = p.hand
+	root.hand.change(tile, -1)
+	danger := search.danger(tile)
+	route := search.discardRouteSettlement(&root.hand, settlement)
+	value, additional := 0.0, 0.0
+	for draw := 0; draw < 27; draw++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		chance := search.drawMass[draw] / search.mass
+		if chance > 0 {
+			branch := search.afterDraw(&root.hand, draw, firstWall, -1)
+			root.branches[draw] = branch
+			value += chance * branch.value
+			if branch.count > 0 {
+				additional += chance * max(0, route.draw[draw]-branch.value)
 			}
 		}
-		before := search.beforeDraw(&root.hand, p.position.wall, -1)
-		root.survival = before.survives
-		root.ordinaryValue = before.score + root.survival*value - danger
-		root.value = root.ordinaryValue + 0.5*ordinary[index].shapeBonus
-		root.settlementValue = max(root.ordinaryValue+root.survival*additional, route.value-danger)
 	}
-	chosen := incumbent
-	if ordinaryRoots > 1 {
-		chosen = search.chooseDiscard(ctx, roots[:ordinaryRoots], firstWall)
+	before := search.beforeDraw(&root.hand, p.position.wall, -1)
+	root.survival = before.survives
+	root.ordinaryValue = before.score + root.survival*value - danger
+	root.value = root.ordinaryValue + 0.5*shapeBonus
+	branchSettlement := root.ordinaryValue + root.survival*additional
+	root.settlementValue = max(branchSettlement, route.value-danger)
+	if p.options.expandBigHands {
+		root.branchSettlementValue = branchSettlement
+		root.settlementDraws = route.draw
 	}
-	chosen = p.searchTripletEvents(ctx, actions, chosen)
-	if ctx.Err() == nil {
-		chosen = chooseSettlementDiscard(roots[:len(indices)], chosen)
-		chosen = search.preserveDiscardRoute(actions, ordinary[:len(actions)], chosen)
+	return ctx.Err() == nil
+}
+
+// The late triplet and preservation heuristics may select discards outside the
+// initial shortlist. Compare their finalists using the same settlement horizon.
+func (search *discardSearch) finishDiscard(ctx context.Context, actions []policyAction, roots []discardSearchRoot,
+	settlement discardSettlementClock, legacyChoice int, finalists ...int) int {
+	extraRoots := 0
+	valueFor := func(index int) (float64, bool) {
+		if ctx.Err() != nil {
+			return 0, false
+		}
+		for i := range roots {
+			if roots[i].index == index {
+				return roots[i].settlementValue, true
+			}
+		}
+		if extraRoots == discardFinishExtraRoots {
+			return 0, false
+		}
+		roots = append(roots, discardSearchRoot{index: index})
+		root := &roots[len(roots)-1]
+		if !search.priceDiscardRoot(ctx, root, actions[index].a, 0, settlement) {
+			return 0, false
+		}
+		extraRoots++
+		return root.settlementValue, true
 	}
-	return chosen
+	baseline, ok := valueFor(legacyChoice)
+	if !ok {
+		return legacyChoice
+	}
+	best, bestValue := legacyChoice, baseline+discardSearchReplaceGap
+	for _, finalist := range finalists {
+		if finalist == legacyChoice || finalist == best {
+			continue
+		}
+		value, ok := valueFor(finalist)
+		if !ok {
+			return legacyChoice
+		}
+		if value > bestValue {
+			best, bestValue = finalist, value
+		}
+	}
+	if ctx.Err() != nil {
+		return legacyChoice
+	}
+	return best
 }
 
 func (search *discardSearch) chooseDiscard(ctx context.Context, roots []discardSearchRoot, wall int) int {
@@ -440,10 +522,11 @@ func (search *discardSearch) refine(ctx context.Context, best, runnerUp *discard
 			for _, reply := range branch.replies[:branch.count] {
 				root.hand.change(reply.tile, -1)
 				total := 0.0
+				payers := -1.0
 				for next := 0; next < 27; next++ {
 					chance := search.drawChance(next, draw, -1)
 					if chance > 0 {
-						total += chance * search.afterDraw(&root.hand, next, wall-search.circuit, draw).value
+						total += chance * search.afterSecondDraw(&root.hand, next, wall-search.circuit, draw, reply.tile, &payers).value
 					}
 				}
 				before := search.beforeDraw(&root.hand, wall, draw)
