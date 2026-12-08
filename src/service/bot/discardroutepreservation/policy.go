@@ -317,12 +317,7 @@ func (p *policy) decideWithDiscardValues(actions []policyAction, discardValues [
 		case policyKindPong:
 			candidate.declare(action.a, policyKindPong)
 			ordinary := p.bestPongFollowup(&candidate, action.a, &pongFollowupCompared, uint32(1<<27)-1)
-			ordinary.score += p.weights[weightPongValue]
-			if p.nextActiveSeat(p.position.claimFrom) == p.position.seat {
-				ordinary.score -= 0.12
-			}
-			ordinary.score += p.earlyPongBonus(&candidate, action.a, ordinary)
-			ordinary.score += p.routePongAdjustment(&candidate, ordinary)
+			ordinary.score = p.pongActionScore(&candidate, action.a, ordinary)
 			value = ordinary.score
 			if forecast && ordinary.distance <= 1 && ordinary.discard >= 0 {
 				candidate.change(ordinary.discard, -1)
@@ -798,8 +793,9 @@ func (p *policy) takeWin(offer policyAction) bool {
 		readyThreat += p.netSeats[seat].ready
 	}
 	beforeDraw := readyBeforeOwnDraw(actors, next, p.position.seat)
-	return readyTakeRon(&ronPolicy, float64(offer.multiplier), p.position.wall, p.active, beforeDraw,
-		readyThreat, arenaReadyRace(&context), 0)
+	receipt := float64(offer.multiplier)
+	continuation := arenaReadyRace(&context)
+	return readyTakeRon(&ronPolicy, receipt, p.position.wall, p.active, beforeDraw, readyThreat, continuation, 0)
 }
 
 func (p *policy) nextActiveSeat(seat int) int {

@@ -1,5 +1,5 @@
 // Package discardroutepreservation implements the
-// mahjong-s-dingque-joint-value-paired policy for S-tier bots and action hints.
+// mahjong-s-high-budget-discard policy for S-tier bots and action hints.
 package discardroutepreservation
 
 import (
@@ -15,6 +15,7 @@ type searchOptions struct {
 	deepBigHandInitiative    bool
 	adjustSecondDrawPayers   bool
 	openingDingqueSettlement bool
+	highBudgetDiscard        bool // Refine exchanges, discards, claims and wins with additional samples.
 }
 
 // Engine evaluates legal actions using hand-shape routes and expected settlement
@@ -25,15 +26,21 @@ type Engine struct {
 	options searchOptions
 }
 
-// New constructs the production S-tier policy.
+// New constructs the default candidate from mahjong-bot-debugger at 9b485f9.
 func New() *Engine {
-	return newEngine(searchOptions{
+	engine := newEngine(searchOptions{
 		expandBigHands:           true,
 		bigHandInitiative:        true,
 		deepBigHandInitiative:    true,
 		adjustSecondDrawPayers:   true,
 		openingDingqueSettlement: true,
+		highBudgetDiscard:        true,
 	})
+	engine.weights[weightFan] = 1.05
+	engine.weights[weightPure] = 2.10
+	engine.weights[weightPairs] = baselinePairsWeight
+	engine.weights[weightTripletFollow] = baselineTripletFollowWeight
+	return engine
 }
 
 func newEngine(options searchOptions) *Engine {
@@ -70,22 +77,44 @@ func (e *Engine) Decide(ctx context.Context, observation bot.Observation) (bot.D
 	p := newPolicy(&position, policyEventsFrom(observation), &e.weights)
 	p.options = e.options
 	p.shapeSearch.ctx = ctx
+	if task == policyTaskExchange && e.options.highBudgetDiscard {
+		return policyDecision(observation, task, actions, p.adaptiveExchange(ctx, actions))
+	}
 	if task == policyTaskDingque && e.options.openingDingqueSettlement {
 		return policyDecision(observation, task, actions, p.chooseSettlementDingque(ctx, actions, observation))
 	}
 	ordinary := bot.IsOrdinaryDiscardObservation(observation)
-	pongWindow := bot.IsPongPassObservation(observation) || bot.IsPostPongDiscardObservation(observation)
+	pongPass := bot.IsPongPassObservation(observation)
+	pongWindow := pongPass || bot.IsPostPongDiscardObservation(observation)
 	if ordinary || pongWindow {
 		p.calibratedDanger = &calibratedDiscardDanger{model: &e.defense}
 	}
 	var chosen int
 	if ordinary {
-		chosen = p.searchDiscard(ctx, actions)
+		chosen = p.searchDiscard(ctx, observation, actions)
 	} else {
 		chosen = p.decide(actions)
 	}
 	if pongWindow {
 		chosen = p.searchTripletEvents(ctx, actions, chosen)
+	}
+	if e.options.highBudgetDiscard {
+		win := false
+		for _, action := range actions {
+			win = win || action.kind == policyKindHu
+		}
+		switch {
+		case win && task == policyTaskClaim && !observation.CurrentClaimWindow.Responded:
+			chosen = e.chooseHighBudgetClaim(ctx, p, observation, actions, chosen, policyKindHu)
+		case win && task == policyTaskTurn:
+			chosen = p.chooseHighBudgetSelfDraw(ctx, observation, actions, chosen)
+		case pongPass:
+			chosen = e.chooseHighBudgetClaim(ctx, p, observation, actions, chosen, policyKindPong)
+		case task == policyTaskClaim && isHighBudgetExposedKong(observation, actions):
+			chosen = e.chooseHighBudgetClaim(ctx, p, observation, actions, chosen, policyKindExposedKong)
+		case task == policyTaskTurn && isHighBudgetTurnKong(observation, actions):
+			chosen = p.chooseHighBudgetTurnKong(ctx, observation, actions, chosen)
+		}
 	}
 	return policyDecision(observation, task, actions, chosen)
 }

@@ -22,6 +22,16 @@ type policyFollowupCandidate struct {
 	priority float64
 }
 
+func (p *policy) pongActionScore(melded *handState, tile int, after policyValue) float64 {
+	after.score += p.weights[weightPongValue]
+	if p.nextActiveSeat(p.position.claimFrom) == p.position.seat {
+		after.score -= 0.12
+	}
+	after.score += p.earlyPongBonus(melded, tile, after)
+	after.score += p.routePongAdjustment(melded, after)
+	return after.score
+}
+
 func (p *policy) bestPongFollowup(melded *handState, claimedTile int, compared *bool, legalDiscards uint32) policyValue {
 	matches := false
 	if p.position.task == policyTaskClaim {

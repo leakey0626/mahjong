@@ -123,7 +123,7 @@ func (p *policy) exchangeRoutes(hand *handState) float64 {
 	return route + 0.30*p.purity(hand, distance) + 0.035*float64(twoSided)
 }
 
-func (p *policy) exchange(actions []policyAction) int {
+func (p *policy) initializeExchangeDeck() {
 	for tile := 0; tile < 27; tile++ {
 		p.randomState = p.randomState*1664525 + 1013904223 + uint32(p.hand.tiles[tile])
 		for copy := p.hand.tiles[tile]; copy < 4; copy++ {
@@ -132,7 +132,73 @@ func (p *policy) exchange(actions []policyAction) int {
 		}
 	}
 	p.randomState |= 1
-	var samples [2048][3]int
+}
+
+func exchangeActionKey(action policyAction) int {
+	return (action.a*27+action.b)*27 + action.c
+}
+
+func (p *policy) exchangeGiftCost(action policyAction) float64 {
+	a, b, c := action.a, action.b, action.c
+	gift := 0.0
+	if a == c {
+		gift = 0.22
+	} else if a == b || b == c {
+		gift = 0.08
+	} else if c-a == 2 {
+		gift = 0.12
+	}
+	return p.weights[weightExchangeGift] * gift
+}
+
+func (p *policy) exchangeSampleValue(keep handState, sample [3]int) float64 {
+	next := keep
+	for _, tile := range sample {
+		next.change(tile, 1)
+	}
+	var openingStock arenaCounts
+	scoreOpeningRoutes := p.weights[weightOpeningRoutes] > 0
+	if scoreOpeningRoutes {
+		for tile := 0; tile < 27; tile++ {
+			openingStock[tile] = 4 - next.tiles[tile]
+		}
+	}
+	afterExchange := policyWorst
+	routes := 0.0
+	triplets := 0.0
+	for suit := 0; suit < 3; suit++ {
+		next.setVoid(suit)
+		var stockArg *arenaCounts
+		if scoreOpeningRoutes {
+			stockArg = &openingStock
+		}
+		quality := p.opening(&next, stockArg)
+		if quality > afterExchange {
+			afterExchange = quality
+			if p.weights[weightExchangeRoute] != 0 {
+				routes = p.exchangeRoutes(&next)
+			}
+			if p.weights[weightTripletOpen] > 0 {
+				distance := next.distance()
+				if distance > 0 && distance <= 4 {
+					var stock arenaCounts
+					for tile := 0; tile < 27; tile++ {
+						stock[tile] = 4 - next.tiles[tile]
+					}
+					route := arenaLiveTripletRoutes(next.tiles, stock, 0, suit, 0)
+					triplets = arenaTripletsPotentialRoutes(route, stock, distance, p.position.wall, 3)
+				} else {
+					triplets = 0
+				}
+			}
+		}
+	}
+	return afterExchange + p.weights[weightExchangeRoute]*routes + p.weights[weightTripletOpen]*triplets
+}
+
+func (p *policy) exchange(actions []policyAction) int {
+	p.initializeExchangeDeck()
+	var samples [48][3]int
 	for index := range samples {
 		samples[index] = p.opponentExchange()
 	}
@@ -142,70 +208,20 @@ func (p *policy) exchange(actions []policyAction) int {
 	score := policyWorst
 	for index := 0; index < len(actions); index++ {
 		action := actions[index]
-		a, b, c := action.a, action.b, action.c
-		key := (a*27+b)*27 + c
+		key := exchangeActionKey(action)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
 		keep := p.hand
-		keep.change(a, -1)
-		keep.change(b, -1)
-		keep.change(c, -1)
+		keep.change(action.a, -1)
+		keep.change(action.b, -1)
+		keep.change(action.c, -1)
 		sum := 0.0
 		for _, sample := range samples {
-			next := keep
-			for _, tile := range sample {
-				next.change(tile, 1)
-			}
-			var openingStock arenaCounts
-			scoreOpeningRoutes := p.weights[weightOpeningRoutes] > 0
-			if scoreOpeningRoutes {
-				for tile := 0; tile < 27; tile++ {
-					openingStock[tile] = 4 - next.tiles[tile]
-				}
-			}
-			afterExchange := policyWorst
-			routes := 0.0
-			triplets := 0.0
-			for suit := 0; suit < 3; suit++ {
-				next.setVoid(suit)
-				var stockArg *arenaCounts
-				if scoreOpeningRoutes {
-					stockArg = &openingStock
-				}
-				quality := p.opening(&next, stockArg)
-				if quality > afterExchange {
-					afterExchange = quality
-					if p.weights[weightExchangeRoute] != 0 {
-						routes = p.exchangeRoutes(&next)
-					}
-					if p.weights[weightTripletOpen] > 0 {
-						distance := next.distance()
-						if distance > 0 && distance <= 4 {
-							var stock arenaCounts
-							for tile := 0; tile < 27; tile++ {
-								stock[tile] = 4 - next.tiles[tile]
-							}
-							route := arenaLiveTripletRoutes(next.tiles, stock, 0, suit, 0)
-							triplets = arenaTripletsPotentialRoutes(route, stock, distance, p.position.wall, 3)
-						} else {
-							triplets = 0
-						}
-					}
-				}
-			}
-			sum += afterExchange + p.weights[weightExchangeRoute]*routes + p.weights[weightTripletOpen]*triplets
+			sum += p.exchangeSampleValue(keep, sample)
 		}
-		gift := 0.0
-		if a == c {
-			gift = 0.22
-		} else if a == b || b == c {
-			gift = 0.08
-		} else if c-a == 2 {
-			gift = 0.12
-		}
-		value := sum/float64(len(samples)) - p.weights[weightExchangeGift]*gift
+		value := sum/float64(len(samples)) - p.exchangeGiftCost(action)
 		if value > score {
 			best = index
 			score = value

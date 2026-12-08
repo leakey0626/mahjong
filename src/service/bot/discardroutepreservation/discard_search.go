@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"math/bits"
+
+	"mahjong/src/service/bot"
 )
 
 const (
@@ -60,15 +62,25 @@ func (p *policy) newDiscardSearch() discardSearch {
 	return search
 }
 
-func (p *policy) searchDiscard(ctx context.Context, actions []policyAction) int {
+func (p *policy) searchDiscard(ctx context.Context, observation bot.Observation, actions []policyAction) int {
 	var ordinary [27]policyValue
 	incumbent := p.decideWithDiscardValues(actions, ordinary[:])
-	if p.active == 0 || p.position.wall <= p.active || ordinary[incumbent].distance > 2 || ctx.Err() != nil {
-		return p.searchTripletEvents(ctx, actions, incumbent)
+	var search discardSearch
+	finish := func(choice int, roots []discardSearchRoot) int {
+		if !p.options.highBudgetDiscard || p.active == 0 || ctx.Err() != nil {
+			return choice
+		}
+		if search.policy == nil {
+			search = p.newDiscardSearch()
+		}
+		return search.chooseHighBudgetDiscard(ctx, observation, actions, ordinary[:len(actions)], roots, choice)
 	}
-	search := p.newDiscardSearch()
+	if p.active == 0 || p.position.wall <= p.active || ordinary[incumbent].distance > 2 || ctx.Err() != nil {
+		return finish(p.searchTripletEvents(ctx, actions, incumbent), nil)
+	}
+	search = p.newDiscardSearch()
 	if search.mass <= 0 {
-		return p.searchTripletEvents(ctx, actions, incumbent)
+		return finish(p.searchTripletEvents(ctx, actions, incumbent), nil)
 	}
 	indices := search.rootIndices(actions, ordinary[:], incumbent)
 	if tripletRoot := search.tripletRoot(actions, ordinary[:], indices); tripletRoot >= 0 {
@@ -82,9 +94,9 @@ func (p *policy) searchDiscard(ctx context.Context, actions []policyAction) int 
 	if len(indices) < 2 {
 		triplet := p.searchTripletEvents(ctx, actions, incumbent)
 		if triplet == incumbent || ctx.Err() != nil {
-			return triplet
+			return finish(triplet, nil)
 		}
-		return search.finishDiscard(ctx, actions, roots[:0], search.settlementClock(), triplet, incumbent)
+		return finish(search.finishDiscard(ctx, actions, roots[:0], search.settlementClock(), triplet, incumbent), nil)
 	}
 	firstWall := p.position.wall - search.circuit
 	settlement := search.settlementClock()
@@ -112,11 +124,26 @@ func (p *policy) searchDiscard(ctx context.Context, actions []policyAction) int 
 	if p.options.expandBigHands {
 		protected := search.chooseProgressProtectedBigHand(ctx, actions, ordinary[:len(actions)], indices, roots[:len(indices)], settlement, legacyChoice)
 		if p.options.bigHandInitiative {
-			return search.chooseBigHandInitiative(ctx, actions, ordinary[:len(actions)], indices, roots[:len(indices)], settlement, protected)
+			protected = search.chooseBigHandInitiative(ctx, actions, ordinary[:len(actions)], indices, roots[:len(indices)], settlement, protected)
 		}
-		return protected
+		return finish(protected, roots[:len(indices)])
 	}
-	return legacyChoice
+	return finish(legacyChoice, roots[:len(indices)])
+}
+
+func (search *discardSearch) chooseHighBudgetDiscard(ctx context.Context, observation bot.Observation, actions []policyAction,
+	ordinary []policyValue, roots []discardSearchRoot, incumbent int) int {
+	ctx, cancel := highBudgetSearchContext(ctx)
+	defer cancel()
+	search.policy.shapeSearch.ctx = ctx
+	finalists := search.highBudgetFinalists(ctx, actions, ordinary, roots, incumbent)
+	if len(finalists) < 2 || ctx.Err() != nil {
+		return incumbent
+	}
+	return highBudgetRollout(ctx, observation, actions, finalists, incumbent,
+		func(ctx context.Context, world *highBudgetWorld, action policyAction) (float64, bool) {
+			return playHighBudgetWorld(ctx, world, action.a)
+		})
 }
 
 func (search *discardSearch) priceDiscardRoot(ctx context.Context, root *discardSearchRoot, tile int,

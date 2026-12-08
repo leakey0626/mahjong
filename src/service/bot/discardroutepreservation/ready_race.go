@@ -49,6 +49,16 @@ func readyTakeRon(policy *readyRonPolicy, receipt float64, wall, active, beforeD
 		active < 2 || policy.liveCopies-offeredCopy < 2 {
 		return true
 	}
+	return readyRonContinuationScore(policy, receipt, wall, active, beforeDraw, readyThreat, continuation, offeredCopy) <
+		readyRonReceiptThreshold(receipt)
+}
+
+func readyRonReceiptThreshold(receipt float64) float64 {
+	return receipt + 0.20 + 0.05*receipt
+}
+
+func readyRonContinuationScore(policy *readyRonPolicy, receipt float64, wall, active, beforeDraw int,
+	readyThreat, continuation, offeredCopy float64) float64 {
 	aggressiveness := policy.aggressiveness
 	if policy.routeActions > 0 {
 		threeFan := 0.0
@@ -64,7 +74,7 @@ func readyTakeRon(policy *readyRonPolicy, receipt float64, wall, active, beforeD
 		upside := arenaClamp(0.25*(upgrade-required), 0.0, 0.08)
 		aggressiveness *= math.Max(0, 1+policy.routeActions*(upside-0.45*math.Max(shortfall, shortWall)))
 	}
-	return aggressiveness*continuation < receipt+0.20+0.05*receipt
+	return aggressiveness * continuation
 }
 
 func readyBit(seat int) uint32 {

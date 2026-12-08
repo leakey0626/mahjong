@@ -11,10 +11,7 @@ import (
 	"mahjong/src/service/hand"
 )
 
-// actionHintBudget 是单次提示计算的时间预算。S 级引擎在最后一次策略更新后
-// 把换三张的对手换牌采样从 48 提到 2048，最坏手牌实测已达 ~230ms，叠加多座位
-// 并发计算很容易超过 250ms，而提示只按 key 计算一次、超时即永久丢弃（不重试），
-// 于是整个换三张窗口都没有提示。各阶段窗口最短也有 30s，放宽到 3s 让计算能完成。
+// actionHintBudget 为并发提示留出搜索时间。同一行动窗口只计算一次提示。
 const actionHintBudget = 3 * time.Second
 
 type actionHintKey struct {

@@ -18,8 +18,7 @@ func tiles(suit constant.Suit, ranks ...constant.Rank) []entity.Tile {
 	return hand
 }
 
-// Keep these representative decisions from the debugger's original model as
-// regression fixtures for the server's tuned model.
+// These representative decisions match the debugger's default candidate.
 func TestDecisionsOnDebuggerFixtures(t *testing.T) {
 	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
 	drawn := entity.Tile{Suit: tiao, Rank: 9}
@@ -107,7 +106,7 @@ func TestDecisionsOnDebuggerFixtures(t *testing.T) {
 	}
 }
 
-func TestOrdinaryDiscardDoesNotAssumeUnreadyAllSimples(t *testing.T) {
+func TestOrdinaryDiscardMatchesDebuggerOnAllSimplesRoute(t *testing.T) {
 	wan, tiao, tong := constant.SuitWan, constant.SuitTiao, constant.SuitTong
 	drawn := entity.Tile{Suit: tong, Rank: 2}
 	// Ordered discards by seat, including the fourth tiao claimed for hu.
@@ -150,7 +149,7 @@ func TestOrdinaryDiscardDoesNotAssumeUnreadyAllSimples(t *testing.T) {
 	}
 
 	got, err := discardroutepreservation.New().Decide(context.Background(), observation)
-	want := bot.Decision{Kind: bot.TaskKindTurn, Tile: drawn}
+	want := bot.Decision{Kind: bot.TaskKindTurn, Tile: entity.Tile{Suit: wan, Rank: 9}}
 	if err != nil || got != want {
 		t.Fatalf("decision = %+v (%v), want %+v", got, err, want)
 	}
@@ -175,7 +174,6 @@ func TestDecideDingqueAfterExchangeOnDebuggerFixture(t *testing.T) {
 		},
 	}
 
-	// The preceding S policy chose wan on this observation.
 	got, err := discardroutepreservation.New().Decide(context.Background(), bot.Observe(nil, hand, 3))
 	want := bot.Decision{Kind: bot.TaskKindDingque, Suit: tong}
 	if err != nil || got != want {
